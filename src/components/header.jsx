@@ -1,12 +1,14 @@
 import React, { useState, useEffect, useCallback } from 'react'
 import { supabase } from '../supabaseClient' // Header.jsx 위치에 맞게 경로 확인
 
-const TARGET_ALERT_USER = '이현희'
-const ACK_STORAGE_KEY = 'mace_delivery_alert_ack_time_이현희'
+function getAckStorageKey(displayName) {
+  return `mace_delivery_alert_ack_ids_${displayName.trim() || 'default'}`
+}
 
 function parseEventDate(row, kind) {
   if (kind === 'PRINTER') {
     if (row.moved_at) return new Date(row.moved_at)
+    if (row.created_at) return new Date(row.created_at)
   } else {
     if (row.created_at) return new Date(row.created_at)
     if (row.date) {
@@ -24,21 +26,28 @@ function formatMonthDayLabel(dateObj) {
   return `${dateObj.getMonth() + 1}월${dateObj.getDate()}일기준`
 }
 
-function getAcknowledgedTime() {
+function getAcknowledgedIdSet(storageKey) {
   try {
-    const raw = window.localStorage.getItem(ACK_STORAGE_KEY)
-    const parsed = Number(raw)
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0
+    const raw = window.localStorage.getItem(storageKey)
+    if (!raw) return new Set()
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set()
   } catch {
-    return 0
+    return new Set()
   }
 }
 
-function setAcknowledgedTime(timestamp) {
+function saveAcknowledgedIds(storageKey, idList) {
   try {
-    window.localStorage.setItem(ACK_STORAGE_KEY, String(timestamp))
+    const existing = getAcknowledgedIdSet(storageKey)
+    for (const id of idList) {
+      existing.add(String(id))
+    }
+    // localStorage 비대화 방지를 위해 최근 1,000건까지만 유지
+    const trimmed = Array.from(existing).slice(-1000)
+    window.localStorage.setItem(storageKey, JSON.stringify(trimmed))
   } catch (err) {
-    console.error('입·출고 알림 확인 시각 저장 실패:', err)
+    console.error('입·출고 알림 확인 내역 저장 실패:', err)
   }
 }
 
@@ -51,16 +60,11 @@ export default function Header({
   isMobileView = false,
 }) {
   const displayName = user?.author || user?.full_name || user?.username || '사용자'
-  const isTargetUser = displayName.trim() === TARGET_ALERT_USER
+  const ackStorageKey = getAckStorageKey(displayName)
 
   const [deliveryAlert, setDeliveryAlert] = useState(null)
 
   const refreshDeliveryAlerts = useCallback(async () => {
-    if (!isTargetUser) {
-      setDeliveryAlert(null)
-      return
-    }
-
     try {
       const [{ data: partsRows, error: partsErr }, { data: printerRows, error: printerErr }] =
         await Promise.all([
@@ -74,17 +78,27 @@ export default function Header({
       const allEvents = []
 
       for (const row of partsRows || []) {
+        if (row.id == null) continue
         const dt = parseEventDate(row, 'PARTS')
-        if (dt && !Number.isNaN(dt.getTime())) {
-          allEvents.push({ time: dt.getTime(), dateObj: dt })
-        }
+        const time = dt && !Number.isNaN(dt.getTime()) ? dt.getTime() : 0
+        allEvents.push({
+          eventKey: `parts_${row.id}`,
+          numericId: Number(row.id) || 0,
+          time,
+          dateObj: dt && !Number.isNaN(dt.getTime()) ? dt : new Date(),
+        })
       }
 
       for (const row of printerRows || []) {
+        if (row.id == null) continue
         const dt = parseEventDate(row, 'PRINTER')
-        if (dt && !Number.isNaN(dt.getTime())) {
-          allEvents.push({ time: dt.getTime(), dateObj: dt })
-        }
+        const time = dt && !Number.isNaN(dt.getTime()) ? dt.getTime() : 0
+        allEvents.push({
+          eventKey: `printer_${row.id}`,
+          numericId: Number(row.id) || 0,
+          time,
+          dateObj: dt && !Number.isNaN(dt.getTime()) ? dt : new Date(),
+        })
       }
 
       if (allEvents.length === 0) {
@@ -92,39 +106,47 @@ export default function Header({
         return
       }
 
-      const maxEventTime = Math.max(...allEvents.map((e) => e.time))
-      const ackTime = getAcknowledgedTime()
+      // 최초 사용 시 과거 누적 데이터가 한꺼번에 뜨지 않도록 현재 시점 이력을 기준선으로 초기화
+      const hasInitialized = window.localStorage.getItem(ackStorageKey) !== null
+      if (!hasInitialized) {
+        saveAcknowledgedIds(
+          ackStorageKey,
+          allEvents.map((e) => e.eventKey)
+        )
+        setDeliveryAlert(null)
+        return
+      }
 
-      // 확인한 시점 이후에 새로 기록된 미확인 이력만 집계
-      const unackedEvents = allEvents.filter((e) => e.time > ackTime)
+      const ackSet = getAcknowledgedIdSet(ackStorageKey)
+      const unackedEvents = allEvents.filter((e) => !ackSet.has(e.eventKey))
+
       if (unackedEvents.length === 0) {
         setDeliveryAlert(null)
         return
       }
 
-      unackedEvents.sort((a, b) => b.time - a.time)
+      // 가장 최근 날짜(동일 날짜면 최신 ID) 기준으로 라벨 표시
+      unackedEvents.sort((a, b) => {
+        if (b.time !== a.time) return b.time - a.time
+        return b.numericId - a.numericId
+      })
       const latestEvent = unackedEvents[0]
 
       setDeliveryAlert({
         count: unackedEvents.length,
         dateLabel: formatMonthDayLabel(latestEvent.dateObj),
-        latestTime: maxEventTime,
+        eventKeys: unackedEvents.map((e) => e.eventKey),
       })
     } catch (err) {
       console.error('입·출고 알림 집계 실패:', err)
     }
-  }, [isTargetUser])
+  }, [ackStorageKey])
 
   useEffect(() => {
-    if (!isTargetUser) {
-      setDeliveryAlert(null)
-      return
-    }
-
     refreshDeliveryAlerts()
 
     const channel = supabase
-      .channel('header-delivery-history-alerts-lee')
+      .channel(`header-delivery-history-alerts-${displayName}`)
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'delivery_history' },
@@ -144,11 +166,11 @@ export default function Header({
     return () => {
       supabase.removeChannel(channel)
     }
-  }, [isTargetUser, refreshDeliveryAlerts])
+  }, [displayName, refreshDeliveryAlerts])
 
   const handleDeliveryAlertClick = () => {
-    if (deliveryAlert?.latestTime) {
-      setAcknowledgedTime(deliveryAlert.latestTime)
+    if (deliveryAlert?.eventKeys?.length > 0) {
+      saveAcknowledgedIds(ackStorageKey, deliveryAlert.eventKeys)
       setDeliveryAlert(null)
     }
     if (typeof onNavigateDeliveryHistory === 'function') {
@@ -292,8 +314,8 @@ export default function Header({
           </div>
         )}
 
-        {/* 입·출고 이력 알림 배너 (이현희 계정 전용, 확인 시까지 유지) */}
-        {isTargetUser && deliveryAlert && !isMobileView && (
+        {/* 입·출고 이력 알림 배너 (전체 사용자 표시, 확인 클릭 시까지 유지) */}
+        {deliveryAlert && !isMobileView && (
           <div
             onClick={handleDeliveryAlertClick}
             title="클릭하여 출고증 이력관리 페이지로 이동"
