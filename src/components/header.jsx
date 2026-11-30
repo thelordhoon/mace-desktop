@@ -1,9 +1,8 @@
 import React, { useState, useEffect, useCallback } from 'react'
 import { supabase } from '../supabaseClient' // Header.jsx 위치에 맞게 경로 확인
 
-function getAckStorageKey(displayName) {
-  return `mace_delivery_alert_ack_ids_${displayName.trim() || 'default'}`
-}
+const ACK_CONTROLLER_USER = '이현희'
+const ALERT_STATE_ROW_ID = 1
 
 function parseEventDate(row, kind) {
   if (kind === 'PRINTER') {
@@ -26,31 +25,6 @@ function formatMonthDayLabel(dateObj) {
   return `${dateObj.getMonth() + 1}월${dateObj.getDate()}일기준`
 }
 
-function getAcknowledgedIdSet(storageKey) {
-  try {
-    const raw = window.localStorage.getItem(storageKey)
-    if (!raw) return new Set()
-    const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set()
-  } catch {
-    return new Set()
-  }
-}
-
-function saveAcknowledgedIds(storageKey, idList) {
-  try {
-    const existing = getAcknowledgedIdSet(storageKey)
-    for (const id of idList) {
-      existing.add(String(id))
-    }
-    // localStorage 비대화 방지를 위해 최근 1,000건까지만 유지
-    const trimmed = Array.from(existing).slice(-1000)
-    window.localStorage.setItem(storageKey, JSON.stringify(trimmed))
-  } catch (err) {
-    console.error('입·출고 알림 확인 내역 저장 실패:', err)
-  }
-}
-
 export default function Header({
   user,
   onLogout,
@@ -60,93 +34,100 @@ export default function Header({
   isMobileView = false,
 }) {
   const displayName = user?.author || user?.full_name || user?.username || '사용자'
-  const ackStorageKey = getAckStorageKey(displayName)
+  const isAckController = displayName.trim() === ACK_CONTROLLER_USER
 
   const [deliveryAlert, setDeliveryAlert] = useState(null)
 
+  const fetchAckTimestamp = useCallback(async () => {
+    const { data, error } = await supabase
+      .from('delivery_alert_state')
+      .select('acked_at')
+      .eq('id', ALERT_STATE_ROW_ID)
+      .maybeSingle()
+
+    if (error) {
+      throw error
+    }
+
+    if (!data?.acked_at) {
+      return 0
+    }
+
+    const parsed = new Date(data.acked_at).getTime()
+    return Number.isNaN(parsed) ? 0 : parsed
+  }, [])
+
   const refreshDeliveryAlerts = useCallback(async () => {
     try {
-      const [{ data: partsRows, error: partsErr }, { data: printerRows, error: printerErr }] =
-        await Promise.all([
-          supabase.from('delivery_history').select('*'),
-          supabase.from('printer_movements').select('*'),
-        ])
+      const [
+        { data: partsRows, error: partsErr },
+        { data: printerRows, error: printerErr },
+        ackTime,
+      ] = await Promise.all([
+        supabase.from('delivery_history').select('*'),
+        supabase.from('printer_movements').select('*'),
+        fetchAckTimestamp(),
+      ])
 
       if (partsErr) throw partsErr
       if (printerErr) throw printerErr
 
-      const allEvents = []
+      const unackedEvents = []
 
       for (const row of partsRows || []) {
-        if (row.id == null) continue
         const dt = parseEventDate(row, 'PARTS')
-        const time = dt && !Number.isNaN(dt.getTime()) ? dt.getTime() : 0
-        allEvents.push({
-          eventKey: `parts_${row.id}`,
-          numericId: Number(row.id) || 0,
-          time,
-          dateObj: dt && !Number.isNaN(dt.getTime()) ? dt : new Date(),
-        })
+        if (!dt || Number.isNaN(dt.getTime())) continue
+        const time = dt.getTime()
+        if (time > ackTime) {
+          unackedEvents.push({
+            time,
+            numericId: Number(row.id) || 0,
+            dateObj: dt,
+          })
+        }
       }
 
       for (const row of printerRows || []) {
-        if (row.id == null) continue
         const dt = parseEventDate(row, 'PRINTER')
-        const time = dt && !Number.isNaN(dt.getTime()) ? dt.getTime() : 0
-        allEvents.push({
-          eventKey: `printer_${row.id}`,
-          numericId: Number(row.id) || 0,
-          time,
-          dateObj: dt && !Number.isNaN(dt.getTime()) ? dt : new Date(),
-        })
+        if (!dt || Number.isNaN(dt.getTime())) continue
+        const time = dt.getTime()
+        if (time > ackTime) {
+          unackedEvents.push({
+            time,
+            numericId: Number(row.id) || 0,
+            dateObj: dt,
+          })
+        }
       }
-
-      if (allEvents.length === 0) {
-        setDeliveryAlert(null)
-        return
-      }
-
-      // 최초 사용 시 과거 누적 데이터가 한꺼번에 뜨지 않도록 현재 시점 이력을 기준선으로 초기화
-      const hasInitialized = window.localStorage.getItem(ackStorageKey) !== null
-      if (!hasInitialized) {
-        saveAcknowledgedIds(
-          ackStorageKey,
-          allEvents.map((e) => e.eventKey)
-        )
-        setDeliveryAlert(null)
-        return
-      }
-
-      const ackSet = getAcknowledgedIdSet(ackStorageKey)
-      const unackedEvents = allEvents.filter((e) => !ackSet.has(e.eventKey))
 
       if (unackedEvents.length === 0) {
         setDeliveryAlert(null)
         return
       }
 
-      // 가장 최근 날짜(동일 날짜면 최신 ID) 기준으로 라벨 표시
       unackedEvents.sort((a, b) => {
         if (b.time !== a.time) return b.time - a.time
         return b.numericId - a.numericId
       })
+
       const latestEvent = unackedEvents[0]
+      const maxUnackedTime = Math.max(...unackedEvents.map((e) => e.time))
 
       setDeliveryAlert({
         count: unackedEvents.length,
         dateLabel: formatMonthDayLabel(latestEvent.dateObj),
-        eventKeys: unackedEvents.map((e) => e.eventKey),
+        latestTime: maxUnackedTime,
       })
     } catch (err) {
       console.error('입·출고 알림 집계 실패:', err)
     }
-  }, [ackStorageKey])
+  }, [fetchAckTimestamp])
 
   useEffect(() => {
     refreshDeliveryAlerts()
 
     const channel = supabase
-      .channel(`header-delivery-history-alerts-${displayName}`)
+      .channel('header-delivery-history-shared-alerts')
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'delivery_history' },
@@ -161,20 +142,54 @@ export default function Header({
           refreshDeliveryAlerts()
         }
       )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'delivery_alert_state' },
+        () => {
+          refreshDeliveryAlerts()
+        }
+      )
       .subscribe()
 
     return () => {
       supabase.removeChannel(channel)
     }
-  }, [displayName, refreshDeliveryAlerts])
+  }, [refreshDeliveryAlerts])
 
-  const handleDeliveryAlertClick = () => {
-    if (deliveryAlert?.eventKeys?.length > 0) {
-      saveAcknowledgedIds(ackStorageKey, deliveryAlert.eventKeys)
-      setDeliveryAlert(null)
-    }
+  const handleDeliveryAlertClick = async () => {
     if (typeof onNavigateDeliveryHistory === 'function') {
       onNavigateDeliveryHistory()
+    }
+
+    // '이현희'가 클릭했을 때만 DB 기준 시각을 갱신해 전체 사용자 알림 해제
+    if (!isAckController || !deliveryAlert) {
+      return
+    }
+
+    const nextAckTime = Math.max(Date.now(), deliveryAlert.latestTime || 0)
+    const nextAckIso = new Date(nextAckTime).toISOString()
+    const nowIso = new Date().toISOString()
+
+    setDeliveryAlert(null)
+
+    try {
+      const { error } = await supabase.from('delivery_alert_state').upsert(
+        {
+          id: ALERT_STATE_ROW_ID,
+          acked_at: nextAckIso,
+          updated_by: displayName.trim(),
+          updated_at: nowIso,
+        },
+        { onConflict: 'id' }
+      )
+
+      if (error) {
+        console.error('입·출고 알림 확인 상태 저장 실패:', error)
+        refreshDeliveryAlerts()
+      }
+    } catch (err) {
+      console.error('입·출고 알림 확인 상태 저장 중 오류:', err)
+      refreshDeliveryAlerts()
     }
   }
 
@@ -314,7 +329,7 @@ export default function Header({
           </div>
         )}
 
-        {/* 입·출고 이력 알림 배너 (전체 사용자 표시, 확인 클릭 시까지 유지) */}
+        {/* 입·출고 이력 알림 배너 (전체 사용자 표시, 클릭 시 이력관리 이동, 이현희 클릭 시 전체 해제) */}
         {deliveryAlert && !isMobileView && (
           <div
             onClick={handleDeliveryAlertClick}
