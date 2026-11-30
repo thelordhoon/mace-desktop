@@ -188,7 +188,13 @@ export default function App() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', backgroundColor: '#F1F5F9', fontFamily: '-apple-system, sans-serif', overflow: 'hidden' }}>
-      <Header user={user} onLogout={handleLogout} purchaseAlerts={purchaseAlerts} onNavigatePurchase={() => setCurrentMenu('purchase_request')} />
+      <Header 
+        user={user} 
+        onLogout={handleLogout} 
+        purchaseAlerts={purchaseAlerts} 
+        onNavigatePurchase={() => setCurrentMenu('purchase_request')}
+        onNavigateDeliveryHistory={() => setCurrentMenu('delivery_history')}
+      />
       <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
         <Sidebar 
           currentMenu={currentMenu} 
