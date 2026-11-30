@@ -1,6 +1,9 @@
 import React, { useState, useEffect, useCallback } from 'react'
 import { supabase } from '../supabaseClient' // Header.jsx 위치에 맞게 경로 확인
 
+const TARGET_ALERT_USER = '이현희'
+const ACK_STORAGE_KEY = 'mace_delivery_alert_ack_time_이현희'
+
 function parseEventDate(row, kind) {
   if (kind === 'PRINTER') {
     if (row.moved_at) return new Date(row.moved_at)
@@ -17,19 +20,26 @@ function parseEventDate(row, kind) {
   return null
 }
 
-function getNextDayMidnight(baseDate) {
-  return new Date(
-    baseDate.getFullYear(),
-    baseDate.getMonth(),
-    baseDate.getDate() + 1,
-    0,
-    0,
-    0
-  )
-}
-
 function formatMonthDayLabel(dateObj) {
   return `${dateObj.getMonth() + 1}월${dateObj.getDate()}일기준`
+}
+
+function getAcknowledgedTime() {
+  try {
+    const raw = window.localStorage.getItem(ACK_STORAGE_KEY)
+    const parsed = Number(raw)
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0
+  } catch {
+    return 0
+  }
+}
+
+function setAcknowledgedTime(timestamp) {
+  try {
+    window.localStorage.setItem(ACK_STORAGE_KEY, String(timestamp))
+  } catch (err) {
+    console.error('입·출고 알림 확인 시각 저장 실패:', err)
+  }
 }
 
 export default function Header({
@@ -41,14 +51,17 @@ export default function Header({
   isMobileView = false,
 }) {
   const displayName = user?.author || user?.full_name || user?.username || '사용자'
+  const isTargetUser = displayName.trim() === TARGET_ALERT_USER
+
   const [deliveryAlert, setDeliveryAlert] = useState(null)
 
   const refreshDeliveryAlerts = useCallback(async () => {
-    try {
-      const now = new Date()
-      const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0)
-      const tomorrowStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0)
+    if (!isTargetUser) {
+      setDeliveryAlert(null)
+      return
+    }
 
+    try {
       const [{ data: partsRows, error: partsErr }, { data: printerRows, error: printerErr }] =
         await Promise.all([
           supabase.from('delivery_history').select('*'),
@@ -58,51 +71,60 @@ export default function Header({
       if (partsErr) throw partsErr
       if (printerErr) throw printerErr
 
-      const validEvents = []
+      const allEvents = []
 
       for (const row of partsRows || []) {
         const dt = parseEventDate(row, 'PARTS')
-        if (!dt || Number.isNaN(dt.getTime())) continue
-        const expiresAt = getNextDayMidnight(dt)
-        if (dt >= todayStart && dt < tomorrowStart && now < expiresAt) {
-          validEvents.push({ time: dt.getTime(), expiresAt })
+        if (dt && !Number.isNaN(dt.getTime())) {
+          allEvents.push({ time: dt.getTime(), dateObj: dt })
         }
       }
 
       for (const row of printerRows || []) {
         const dt = parseEventDate(row, 'PRINTER')
-        if (!dt || Number.isNaN(dt.getTime())) continue
-        const expiresAt = getNextDayMidnight(dt)
-        if (dt >= todayStart && dt < tomorrowStart && now < expiresAt) {
-          validEvents.push({ time: dt.getTime(), expiresAt })
+        if (dt && !Number.isNaN(dt.getTime())) {
+          allEvents.push({ time: dt.getTime(), dateObj: dt })
         }
       }
 
-      const count = validEvents.length
-      if (count === 0) {
+      if (allEvents.length === 0) {
         setDeliveryAlert(null)
         return
       }
 
-      const latestTime = Math.max(...validEvents.map((e) => e.time))
-      const earliestExpiry = new Date(Math.min(...validEvents.map((e) => e.expiresAt.getTime())))
+      const maxEventTime = Math.max(...allEvents.map((e) => e.time))
+      const ackTime = getAcknowledgedTime()
+
+      // 확인한 시점 이후에 새로 기록된 미확인 이력만 집계
+      const unackedEvents = allEvents.filter((e) => e.time > ackTime)
+      if (unackedEvents.length === 0) {
+        setDeliveryAlert(null)
+        return
+      }
+
+      unackedEvents.sort((a, b) => b.time - a.time)
+      const latestEvent = unackedEvents[0]
 
       setDeliveryAlert({
-        count,
-        dateLabel: formatMonthDayLabel(now),
-        latestTime,
-        expiresAt: earliestExpiry,
+        count: unackedEvents.length,
+        dateLabel: formatMonthDayLabel(latestEvent.dateObj),
+        latestTime: maxEventTime,
       })
     } catch (err) {
       console.error('입·출고 알림 집계 실패:', err)
     }
-  }, [])
+  }, [isTargetUser])
 
   useEffect(() => {
+    if (!isTargetUser) {
+      setDeliveryAlert(null)
+      return
+    }
+
     refreshDeliveryAlerts()
 
     const channel = supabase
-      .channel('header-delivery-history-alerts')
+      .channel('header-delivery-history-alerts-lee')
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'delivery_history' },
@@ -119,19 +141,20 @@ export default function Header({
       )
       .subscribe()
 
-    const expiryTimer = setInterval(() => {
-      setDeliveryAlert((prev) => {
-        if (!prev) return null
-        if (new Date() >= prev.expiresAt) return null
-        return prev
-      })
-    }, 60 * 1000)
-
     return () => {
-      clearInterval(expiryTimer)
       supabase.removeChannel(channel)
     }
-  }, [refreshDeliveryAlerts])
+  }, [isTargetUser, refreshDeliveryAlerts])
+
+  const handleDeliveryAlertClick = () => {
+    if (deliveryAlert?.latestTime) {
+      setAcknowledgedTime(deliveryAlert.latestTime)
+      setDeliveryAlert(null)
+    }
+    if (typeof onNavigateDeliveryHistory === 'function') {
+      onNavigateDeliveryHistory()
+    }
+  }
 
   const visibleAlerts = purchaseAlerts.filter((req) => {
     if (req.status === 'requested' || req.status === 'purchased') {
@@ -156,8 +179,8 @@ export default function Header({
 
   const deliveryMessage = deliveryAlert
     ? deliveryAlert.count === 1
-      ? `1건의 입출고 기록이 있습니다. (${deliveryAlert.dateLabel})`
-      : `총 ${deliveryAlert.count}건의 입출고 기록이 있습니다. (${deliveryAlert.dateLabel})`
+      ? `새로운 입출고 이력이 기록 되었습니다. 1건의 입출고 기록이 있습니다. (${deliveryAlert.dateLabel})`
+      : `새로운 입출고 이력이 기록 되었습니다. 총 ${deliveryAlert.count}건의 입출고 기록이 있습니다. (${deliveryAlert.dateLabel})`
     : null
 
   return (
@@ -269,18 +292,18 @@ export default function Header({
           </div>
         )}
 
-        {/* 입·출고 이력 하루 알림 배너 */}
-        {deliveryAlert && !isMobileView && (
+        {/* 입·출고 이력 알림 배너 (이현희 계정 전용, 확인 시까지 유지) */}
+        {isTargetUser && deliveryAlert && !isMobileView && (
           <div
-            onClick={onNavigateDeliveryHistory}
-            title="클릭하여 입·출고 이력으로 이동"
+            onClick={handleDeliveryAlertClick}
+            title="클릭하여 출고증 이력관리 페이지로 이동"
             style={{
               display: 'flex',
               alignItems: 'center',
               gap: '8px',
               padding: '5px 12px',
               borderRadius: '20px',
-              cursor: onNavigateDeliveryHistory ? 'pointer' : 'default',
+              cursor: 'pointer',
               fontSize: '12px',
               fontWeight: '600',
               backgroundColor: '#f0f9ff',
@@ -290,7 +313,7 @@ export default function Header({
             }}
           >
             <span>📦</span>
-            <span>새로운 입출고 이력이 기록 되었습니다. {deliveryMessage}</span>
+            <span>{deliveryMessage}</span>
             <span
               style={{
                 backgroundColor: '#0284c7',
