@@ -427,17 +427,21 @@ function getSpecValue(order, key) {
   return null
 }
 
+function splitSerialValues(raw) {
+  if (!raw) return []
+  const items = Array.isArray(raw) ? raw : [raw]
+  return items
+    .flatMap((entry) => String(entry ?? '').split(','))
+    .map((s) => s.trim())
+    .filter(Boolean)
+}
+
 function getSerialList(order) {
-  const raw = getSpecValue(order, 'serial_numbers')
-  if (Array.isArray(raw)) {
-    return raw.map((s) => String(s).trim()).filter(Boolean)
+  const fromList = splitSerialValues(getSpecValue(order, 'serial_numbers'))
+  if (fromList.length > 0) {
+    return fromList
   }
-  if (typeof raw === 'string' && raw.trim()) {
-    return raw.split(',').map((s) => s.trim()).filter(Boolean)
-  }
-  const singleSn = getSpecValue(order, 'serial_no')
-  if (singleSn) return [String(singleSn).trim()]
-  return []
+  return splitSerialValues(getSpecValue(order, 'serial_no'))
 }
 
 function createDefaultOrderForm(authorName) {
@@ -800,7 +804,7 @@ export default function WorkOrderBoard({ user, isAdmin }) {
 
     const cleanedSerials =
       cat === '장비출고준비'
-        ? formOrder.serial_numbers.map((s) => String(s).trim()).filter(Boolean)
+        ? splitSerialValues(formOrder.serial_numbers)
         : []
     const inkNoVal = cat === '장비출고준비' ? (formOrder.ink_no.trim() || null) : null
     const solventNoVal = cat === '장비출고준비' ? (formOrder.solvent_no.trim() || null) : null
@@ -2257,7 +2261,7 @@ export default function WorkOrderBoard({ user, isAdmin }) {
                           type="text"
                           value={sn}
                           onChange={(e) => handleSerialChange(idx, e.target.value)}
-                          placeholder={`출고 장비 S/N #${idx + 1}`}
+                          placeholder={`출고 장비 S/N #${idx + 1} (콤마로 여러 대 입력 가능)`}
                           style={styles.input}
                         />
                         {formOrder.serial_numbers.length > 1 && (
