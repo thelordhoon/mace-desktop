@@ -28,6 +28,10 @@ export default function Sidebar({ currentMenu, setCurrentMenu, userRole, isAdmin
       <button onClick={() => handleMenuClick('calendar')} style={getButtonStyle('calendar')}>
         📅 현장 출장 및 작업 캘린더
       </button>
+      
+      <button onClick={() => handleMenuClick('work_orders')} style={getButtonStyle('work_orders')}>
+        📋 업무지시서
+      </button>
 
       <button onClick={() => handleMenuClick('companies')} style={getButtonStyle('companies')}>
         🏢 거래처 관리
