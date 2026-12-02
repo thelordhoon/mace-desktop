@@ -24,6 +24,8 @@ const EQUIPMENT_OPTIONS = [
   'JET3up pi'
 ]
 const DEFAULT_EQUIPMENT = 'JET2Neo'
+const DEFAULT_INK_NO = '70000-00000'
+const DEFAULT_SOLVENT_NO = '77001-00000'
 
 const styles = {
   page: {
@@ -115,6 +117,19 @@ const styles = {
     border: '1px solid #0f172a',
     borderRadius: '8px',
     fontSize: '13px',
+    fontWeight: '600',
+    cursor: 'pointer'
+  },
+  thumbBtn: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '8px',
+    padding: '5px 10px 5px 5px',
+    borderRadius: '8px',
+    border: '1px solid #cbd5e1',
+    backgroundColor: '#f8fafc',
+    color: '#0f172a',
+    fontSize: '12px',
     fontWeight: '600',
     cursor: 'pointer'
   },
@@ -314,6 +329,19 @@ const styles = {
     maxHeight: '90vh',
     overflowY: 'auto'
   },
+  imageModalCard: {
+    backgroundColor: '#ffffff',
+    borderRadius: '12px',
+    width: '100%',
+    maxWidth: '820px',
+    padding: '18px',
+    boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.25)',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '12px',
+    maxHeight: '90vh',
+    overflowY: 'auto'
+  },
   tableWrap: {
     backgroundColor: '#ffffff',
     border: '1px solid #e2e8f0',
@@ -409,8 +437,8 @@ function createDefaultOrderForm(authorName) {
     source_ink: 'CHEEF INK',
     target_ink: 'CMS INK',
     serial_numbers: [''],
-    ink_no: '',
-    solvent_no: '',
+    ink_no: DEFAULT_INK_NO,
+    solvent_no: DEFAULT_SOLVENT_NO,
     delivery_date: '',
     order_sheet_image: '',
     order_sheet_name: '',
@@ -462,6 +490,7 @@ export default function WorkOrderBoard({ user, isAdmin }) {
   const [deletingId, setDeletingId] = useState(null)
   const [manageMode, setManageMode] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
+  const [previewOrderSheet, setPreviewOrderSheet] = useState(null)
 
   const [statusFilter, setStatusFilter] = useState('전체')
   const [searchQuery, setSearchQuery] = useState('')
@@ -537,16 +566,19 @@ export default function WorkOrderBoard({ user, isAdmin }) {
       ...prev,
       category: nextCategory,
       ...(nextCategory !== '잉크테스트' ? { source_ink: '', target_ink: '' } : {}),
-      ...(nextCategory !== '장비출고준비'
+      ...(nextCategory === '장비출고준비'
         ? {
+            ink_no: prev.ink_no || DEFAULT_INK_NO,
+            solvent_no: prev.solvent_no || DEFAULT_SOLVENT_NO
+          }
+        : {
             serial_numbers: [''],
             ink_no: '',
             solvent_no: '',
             delivery_date: '',
             order_sheet_image: '',
             order_sheet_name: ''
-          }
-        : {})
+          })
     }))
   }
 
@@ -944,31 +976,37 @@ export default function WorkOrderBoard({ user, isAdmin }) {
                   납품 예정일: <strong>{deliveryDateDisplay}</strong>
                 </div>
               )}
+              {orderSheetImage && (
+                <div style={{ marginTop: '6px', display: 'flex', justifyContent: 'flex-end' }}>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPreviewOrderSheet({
+                        src: orderSheetImage,
+                        name: orderSheetName || '발주서 사진'
+                      })
+                    }
+                    style={styles.thumbBtn}
+                    title="클릭하여 발주서 사진 크게 보기"
+                  >
+                    <img
+                      src={orderSheetImage}
+                      alt="발주서 썸네일"
+                      style={{
+                        width: '28px',
+                        height: '28px',
+                        borderRadius: '5px',
+                        objectFit: 'cover',
+                        border: '1px solid #cbd5e1'
+                      }}
+                    />
+                    <ImageIcon size={13} color="#2563eb" />
+                    <span>발주서 보기</span>
+                  </button>
+                </div>
+              )}
             </div>
           </div>
-
-          {orderSheetImage && (
-            <div style={{ marginTop: '14px', paddingTop: '14px', borderTop: '1px solid #f1f5f9' }}>
-              <div style={{ fontSize: '12px', fontWeight: '600', color: '#334155', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <ImageIcon size={14} color="#2563eb" />
-                등록된 발주서 사진 {orderSheetName ? `(${orderSheetName})` : ''}
-              </div>
-              <a href={orderSheetImage} target="_blank" rel="noreferrer">
-                <img
-                  src={orderSheetImage}
-                  alt="발주서 사진"
-                  style={{
-                    maxHeight: '220px',
-                    maxWidth: '100%',
-                    borderRadius: '8px',
-                    border: '1px solid #cbd5e1',
-                    objectFit: 'contain',
-                    backgroundColor: '#f8fafc'
-                  }}
-                />
-              </a>
-            </div>
-          )}
 
           <div style={styles.kpiGrid}>
             <div style={styles.kpiCard}>
@@ -1210,6 +1248,41 @@ export default function WorkOrderBoard({ user, isAdmin }) {
             </form>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              {(serialList.length > 0 || inkNoDisplay || solventNoDisplay) && (
+                <div
+                  style={{
+                    ...styles.panel,
+                    padding: '12px 16px',
+                    backgroundColor: '#f8fafc',
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    gap: '12px',
+                    fontSize: '12px',
+                    color: '#334155'
+                  }}
+                >
+                  {serialList.length > 0 && (
+                    <div>
+                      <span style={{ color: '#64748b' }}>S/N: </span>
+                      <strong style={{ color: '#0f172a' }}>{serialList.join(', ')}</strong>
+                    </div>
+                  )}
+                  {inkNoDisplay && (
+                    <div>
+                      <span style={{ color: '#64748b' }}>잉크 넘버: </span>
+                      <strong style={{ color: '#0f172a' }}>{inkNoDisplay}</strong>
+                    </div>
+                  )}
+                  {solventNoDisplay && (
+                    <div>
+                      <span style={{ color: '#64748b' }}>솔벤트 넘버: </span>
+                      <strong style={{ color: '#0f172a' }}>{solventNoDisplay}</strong>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {loadingLogs ? (
                 <div style={{ ...styles.panel, textAlign: 'center', color: '#64748b', fontSize: '13px' }}>
                   보고 이력을 불러오는 중입니다...
@@ -1271,6 +1344,29 @@ export default function WorkOrderBoard({ user, isAdmin }) {
                           )}
                         </div>
                       </div>
+
+                      {(serialList.length > 0 || inkNoDisplay || solventNoDisplay) && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', fontSize: '12px', color: '#475569' }}>
+                          {serialList.length > 0 && (
+                            <div>
+                              <span>S/N: </span>
+                              <strong style={{ color: '#0f172a' }}>{serialList.join(', ')}</strong>
+                            </div>
+                          )}
+                          {inkNoDisplay && (
+                            <div>
+                              <span>잉크 넘버: </span>
+                              <strong style={{ color: '#0f172a' }}>{inkNoDisplay}</strong>
+                            </div>
+                          )}
+                          {solventNoDisplay && (
+                            <div>
+                              <span>솔벤트 넘버: </span>
+                              <strong style={{ color: '#0f172a' }}>{solventNoDisplay}</strong>
+                            </div>
+                          )}
+                        </div>
+                      )}
 
                       {(logSettingDate || logSettingInk || logDiluent) && (
                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px', backgroundColor: '#eff6ff', padding: '8px 12px', borderRadius: '8px', fontSize: '12px', color: '#1e3a8a' }}>
@@ -1369,6 +1465,38 @@ export default function WorkOrderBoard({ user, isAdmin }) {
                 )}
               </tbody>
             </table>
+          </div>
+        )}
+
+        {previewOrderSheet && (
+          <div style={styles.modalOverlay} onClick={() => setPreviewOrderSheet(null)}>
+            <div style={styles.imageModalCard} onClick={(e) => e.stopPropagation()}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+                <h3 style={{ margin: 0, fontSize: '15px', fontWeight: '700', color: '#0f172a' }}>
+                  {previewOrderSheet.name}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setPreviewOrderSheet(null)}
+                  style={styles.deleteBadgeBtn}
+                  title="닫기"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+              <img
+                src={previewOrderSheet.src}
+                alt={previewOrderSheet.name}
+                style={{
+                  width: '100%',
+                  maxHeight: '75vh',
+                  objectFit: 'contain',
+                  borderRadius: '8px',
+                  border: '1px solid #e2e8f0',
+                  backgroundColor: '#f8fafc'
+                }}
+              />
+            </div>
           </div>
         )}
       </div>
@@ -1644,7 +1772,7 @@ export default function WorkOrderBoard({ user, isAdmin }) {
                       type="text"
                       value={formOrder.ink_no}
                       onChange={(e) => setFormOrder({ ...formOrder, ink_no: e.target.value })}
-                      placeholder="예: INK-2026-001"
+                      placeholder={DEFAULT_INK_NO}
                       style={styles.input}
                     />
                   </div>
@@ -1654,7 +1782,7 @@ export default function WorkOrderBoard({ user, isAdmin }) {
                       type="text"
                       value={formOrder.solvent_no}
                       onChange={(e) => setFormOrder({ ...formOrder, solvent_no: e.target.value })}
-                      placeholder="예: SLV-2026-001"
+                      placeholder={DEFAULT_SOLVENT_NO}
                       style={styles.input}
                     />
                   </div>
@@ -1679,18 +1807,30 @@ export default function WorkOrderBoard({ user, isAdmin }) {
                     style={{ fontSize: '12px', color: '#334155' }}
                   />
                   {formOrder.order_sheet_image && (
-                    <div style={{ marginTop: '6px' }}>
-                      <img
-                        src={formOrder.order_sheet_image}
-                        alt="발주서 미리보기"
-                        style={{
-                          maxHeight: '140px',
-                          maxWidth: '100%',
-                          borderRadius: '8px',
-                          border: '1px solid #cbd5e1',
-                          objectFit: 'contain'
-                        }}
-                      />
+                    <div style={{ marginTop: '4px' }}>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPreviewOrderSheet({
+                            src: formOrder.order_sheet_image,
+                            name: formOrder.order_sheet_name || '발주서 미리보기'
+                          })
+                        }
+                        style={styles.thumbBtn}
+                      >
+                        <img
+                          src={formOrder.order_sheet_image}
+                          alt="발주서 미리보기 썸네일"
+                          style={{
+                            width: '28px',
+                            height: '28px',
+                            borderRadius: '5px',
+                            objectFit: 'cover',
+                            border: '1px solid #cbd5e1'
+                          }}
+                        />
+                        <span>{formOrder.order_sheet_name || '미리보기'}</span>
+                      </button>
                     </div>
                   )}
                 </div>
