@@ -9,7 +9,9 @@ import {
   RefreshCw,
   Trash2,
   X,
-  Image as ImageIcon
+  Image as ImageIcon,
+  CheckCircle2,
+  Circle
 } from 'lucide-react'
 
 const DEFAULT_VISCOSITY = 7000 // ms
@@ -370,6 +372,10 @@ const styles = {
   }
 }
 
+function normalizeStatus(status) {
+  return status === '완료' ? '완료' : '진행중'
+}
+
 function getStatusBadgeStyle(status) {
   if (status === '완료') {
     return {
@@ -377,19 +383,9 @@ function getStatusBadgeStyle(status) {
       borderRadius: '999px',
       fontSize: '12px',
       fontWeight: '600',
-      backgroundColor: '#e2e8f0',
-      color: '#334155'
-    }
-  }
-  if (status === '주의') {
-    return {
-      padding: '3px 10px',
-      borderRadius: '999px',
-      fontSize: '12px',
-      fontWeight: '600',
-      backgroundColor: '#fef3c7',
-      color: '#92400e',
-      border: '1px solid #fcd34d'
+      backgroundColor: '#dcfce7',
+      color: '#166534',
+      border: '1px solid #bbf7d0'
     }
   }
   return {
@@ -425,6 +421,8 @@ function getSerialList(order) {
   if (typeof raw === 'string' && raw.trim()) {
     return raw.split(',').map((s) => s.trim()).filter(Boolean)
   }
+  const singleSn = getSpecValue(order, 'serial_no')
+  if (singleSn) return [String(singleSn).trim()]
   return []
 }
 
@@ -436,15 +434,20 @@ function createDefaultOrderForm(authorName) {
     equipment_info: DEFAULT_EQUIPMENT,
     source_ink: 'CHEEF INK',
     target_ink: 'CMS INK',
+    serial_no: '',
+    inspect_ink_no: '',
     serial_numbers: [''],
     ink_no: DEFAULT_INK_NO,
     solvent_no: DEFAULT_SOLVENT_NO,
     delivery_date: '',
+    accessories: '',
     order_sheet_image: '',
     order_sheet_name: '',
     base_viscosity: DEFAULT_VISCOSITY,
     base_pressure: DEFAULT_PRESSURE,
     target_days: 23,
+    work_date: new Date().toISOString().slice(0, 10),
+    is_same_day: true,
     start_date: new Date().toISOString().slice(0, 10),
     assigned_to: authorName,
     summary: ''
@@ -452,11 +455,14 @@ function createDefaultOrderForm(authorName) {
 }
 
 function createDefaultLogForm(order) {
+  const serials = getSerialList(order)
   return {
+    serial_no: serials[0] || '',
     log_date: new Date().toISOString().slice(0, 10),
     setting_date: new Date().toISOString().slice(0, 10),
-    setting_ink: '',
-    diluent: '',
+    setting_ink: getSpecValue(order, 'ink_no') || '',
+    diluent: getSpecValue(order, 'solvent_no') || '',
+    accessories: getSpecValue(order, 'accessories') || '',
     leak_status: '없음',
     leak_location: '',
     position_status: '정상',
@@ -465,6 +471,7 @@ function createDefaultLogForm(order) {
     pressure: Number(order?.base_pressure) || DEFAULT_PRESSURE,
     modulation_v: '',
     print_quality: '양호',
+    is_ready: false,
     note: ''
   }
 }
@@ -477,6 +484,36 @@ function getInkDisplay(order) {
   return src || tgt || null
 }
 
+function createInitialPrepForms(order) {
+  const serials = getSerialList(order)
+  const targetSerials = serials.length > 0 ? serials : ['미지정 S/N']
+  const savedReports =
+    order?.extra_spec && typeof order.extra_spec === 'object' && order.extra_spec.prep_reports
+      ? order.extra_spec.prep_reports
+      : {}
+  const defaultDate = new Date().toISOString().slice(0, 10)
+  const defaultInk = getSpecValue(order, 'ink_no') || DEFAULT_INK_NO
+  const defaultSolvent = getSpecValue(order, 'solvent_no') || DEFAULT_SOLVENT_NO
+  const defaultAcc = getSpecValue(order, 'accessories') || ''
+
+  const result = {}
+  targetSerials.forEach((sn) => {
+    const prev = savedReports[sn] || {}
+    result[sn] = {
+      setting_date: prev.setting_date || defaultDate,
+      setting_ink: prev.setting_ink !== undefined ? prev.setting_ink : defaultInk,
+      diluent: prev.diluent !== undefined ? prev.diluent : defaultSolvent,
+      accessories: prev.accessories !== undefined ? prev.accessories : defaultAcc,
+      leak_status: prev.leak_status || '없음',
+      position_status: prev.position_status || '정상',
+      print_quality: prev.print_quality || '양호',
+      note: prev.note || '',
+      completed: Boolean(prev.completed)
+    }
+  })
+  return result
+}
+
 export default function WorkOrderBoard({ user, isAdmin }) {
   const authorName = user?.name || user?.full_name || user?.username || '배진철'
 
@@ -487,6 +524,7 @@ export default function WorkOrderBoard({ user, isAdmin }) {
   const [loadingOrders, setLoadingOrders] = useState(false)
   const [loadingLogs, setLoadingLogs] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const [savingPrepSn, setSavingPrepSn] = useState(null)
   const [deletingId, setDeletingId] = useState(null)
   const [manageMode, setManageMode] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
@@ -499,6 +537,7 @@ export default function WorkOrderBoard({ user, isAdmin }) {
 
   const [formOrder, setFormOrder] = useState(() => createDefaultOrderForm(authorName))
   const [formLog, setFormLog] = useState(() => createDefaultLogForm(null))
+  const [prepForms, setPrepForms] = useState({})
 
   const selectedOrder = useMemo(
     () => workOrders.find((w) => w.id === selectedId) || null,
@@ -511,11 +550,18 @@ export default function WorkOrderBoard({ user, isAdmin }) {
 
   useEffect(() => {
     if (selectedId) {
-      fetchLogs(selectedId)
       const currentOrder = workOrders.find((w) => w.id === selectedId)
-      setFormLog(createDefaultLogForm(currentOrder))
+      setActiveTab('feed')
+      if (currentOrder?.category === '장비출고준비') {
+        setPrepForms(createInitialPrepForms(currentOrder))
+        setLogs([])
+      } else {
+        fetchLogs(selectedId)
+        setFormLog(createDefaultLogForm(currentOrder))
+      }
     } else {
       setLogs([])
+      setPrepForms({})
     }
   }, [selectedId])
 
@@ -565,7 +611,12 @@ export default function WorkOrderBoard({ user, isAdmin }) {
     setFormOrder((prev) => ({
       ...prev,
       category: nextCategory,
-      ...(nextCategory !== '잉크테스트' ? { source_ink: '', target_ink: '' } : {}),
+      ...(nextCategory === '잉크테스트'
+        ? {
+            source_ink: prev.source_ink || 'CHEEF INK',
+            target_ink: prev.target_ink || 'CMS INK'
+          }
+        : { source_ink: '', target_ink: '' }),
       ...(nextCategory === '장비출고준비'
         ? {
             ink_no: prev.ink_no || DEFAULT_INK_NO,
@@ -576,6 +627,7 @@ export default function WorkOrderBoard({ user, isAdmin }) {
             ink_no: '',
             solvent_no: '',
             delivery_date: '',
+            accessories: '',
             order_sheet_image: '',
             order_sheet_name: ''
           })
@@ -629,38 +681,74 @@ export default function WorkOrderBoard({ user, isAdmin }) {
     setSubmitting(true)
     setErrorMsg('')
 
-    const cleanedSerials = formOrder.serial_numbers
-      .map((s) => String(s).trim())
-      .filter(Boolean)
-    const inkNoVal = formOrder.ink_no.trim() || null
-    const solventNoVal = formOrder.solvent_no.trim() || null
-    const deliveryDateVal = formOrder.delivery_date || null
-    const orderSheetImageVal = formOrder.order_sheet_image || null
-    const orderSheetNameVal = formOrder.order_sheet_name || null
+    const cat = formOrder.category
+    const cleanedSerials =
+      cat === '장비출고준비'
+        ? formOrder.serial_numbers.map((s) => String(s).trim()).filter(Boolean)
+        : []
+    const inkNoVal = cat === '장비출고준비' ? (formOrder.ink_no.trim() || null) : null
+    const solventNoVal = cat === '장비출고준비' ? (formOrder.solvent_no.trim() || null) : null
+    const deliveryDateVal = cat === '장비출고준비' ? (formOrder.delivery_date || null) : null
+    const accessoriesVal = cat === '장비출고준비' ? (formOrder.accessories.trim() || null) : null
+    const orderSheetImageVal = cat === '장비출고준비' ? (formOrder.order_sheet_image || null) : null
+    const orderSheetNameVal = cat === '장비출고준비' ? (formOrder.order_sheet_name || null) : null
+
+    const inspectSerialVal = cat === '장비점검' ? (formOrder.serial_no.trim() || null) : null
+    const inspectInkNoVal = cat === '장비점검' ? (formOrder.inspect_ink_no.trim() || null) : null
+
+    const workDateVal = (cat === '현장작업' || cat === '기타') ? (formOrder.work_date || null) : null
+    const isSameDayVal = (cat === '현장작업' || cat === '기타') ? Boolean(formOrder.is_same_day) : false
+
+    const targetDaysVal =
+      cat === '잉크테스트'
+        ? Number(formOrder.target_days) || 23
+        : isSameDayVal
+          ? 1
+          : 1
+
+    const extraSpec = {
+      ...(cat === '장비출고준비'
+        ? {
+            serial_numbers: cleanedSerials,
+            ink_no: inkNoVal,
+            solvent_no: solventNoVal,
+            delivery_date: deliveryDateVal,
+            accessories: accessoriesVal,
+            order_sheet_image: orderSheetImageVal,
+            order_sheet_name: orderSheetNameVal,
+            prep_reports: {}
+          }
+        : {}),
+      ...(cat === '장비점검'
+        ? {
+            serial_no: inspectSerialVal,
+            inspect_ink_no: inspectInkNoVal
+          }
+        : {}),
+      ...(cat === '현장작업' || cat === '기타'
+        ? {
+            work_date: workDateVal,
+            is_same_day: isSameDayVal
+          }
+        : {})
+    }
 
     const basePayload = {
       title: formOrder.title.trim(),
-      category: formOrder.category,
+      category: cat,
       status: '진행중',
       company_name: formOrder.company_name.trim() || null,
-      equipment_info: formOrder.equipment_info || DEFAULT_EQUIPMENT,
-      source_ink: formOrder.source_ink.trim() || null,
-      target_ink: formOrder.target_ink.trim() || null,
-      base_viscosity: Number(formOrder.base_viscosity) || DEFAULT_VISCOSITY,
-      base_pressure: Number(formOrder.base_pressure) || DEFAULT_PRESSURE,
-      target_days: Number(formOrder.target_days) || 23,
-      start_date: formOrder.start_date,
+      equipment_info: cat === '기타' ? null : (formOrder.equipment_info || DEFAULT_EQUIPMENT),
+      source_ink: cat === '잉크테스트' ? (formOrder.source_ink.trim() || null) : null,
+      target_ink: cat === '잉크테스트' ? (formOrder.target_ink.trim() || null) : null,
+      base_viscosity: cat === '잉크테스트' ? (Number(formOrder.base_viscosity) || DEFAULT_VISCOSITY) : DEFAULT_VISCOSITY,
+      base_pressure: cat === '잉크테스트' ? (Number(formOrder.base_pressure) || DEFAULT_PRESSURE) : DEFAULT_PRESSURE,
+      target_days: targetDaysVal,
+      start_date: workDateVal || formOrder.start_date,
       assigned_to: formOrder.assigned_to.trim() || authorName,
       created_by: authorName,
       summary: formOrder.summary.trim() || null,
-      extra_spec: {
-        serial_numbers: cleanedSerials,
-        ink_no: inkNoVal,
-        solvent_no: solventNoVal,
-        delivery_date: deliveryDateVal,
-        order_sheet_image: orderSheetImageVal,
-        order_sheet_name: orderSheetNameVal
-      }
+      extra_spec: extraSpec
     }
 
     let { data, error } = await supabase
@@ -749,70 +837,108 @@ export default function WorkOrderBoard({ user, isAdmin }) {
     )
   }
 
+  const handlePrepFieldChange = (sn, field, value) => {
+    setPrepForms((prev) => ({
+      ...prev,
+      [sn]: {
+        ...(prev[sn] || {}),
+        [field]: value
+      }
+    }))
+  }
+
+  const handleSavePrepReport = async (sn, overrideCompleted) => {
+    if (!selectedOrder || savingPrepSn) return
+    setSavingPrepSn(sn)
+    setErrorMsg('')
+
+    const currentEntry = prepForms[sn] || {}
+    const nextCompleted =
+      typeof overrideCompleted === 'boolean' ? overrideCompleted : Boolean(currentEntry.completed)
+
+    const updatedReports = {
+      ...prepForms,
+      [sn]: {
+        ...currentEntry,
+        completed: nextCompleted,
+        updated_at: new Date().toISOString(),
+        updated_by: authorName
+      }
+    }
+
+    const serials = Object.keys(updatedReports)
+    const allCompleted = serials.length > 0 && serials.every((key) => updatedReports[key]?.completed)
+    const nextStatus = allCompleted ? '완료' : '진행중'
+
+    const currentExtra =
+      selectedOrder.extra_spec && typeof selectedOrder.extra_spec === 'object'
+        ? selectedOrder.extra_spec
+        : {}
+
+    const nextExtraSpec = {
+      ...currentExtra,
+      prep_reports: updatedReports
+    }
+
+    const { error } = await supabase
+      .from('work_orders')
+      .update({
+        extra_spec: nextExtraSpec,
+        status: nextStatus
+      })
+      .eq('id', selectedOrder.id)
+
+    setSavingPrepSn(null)
+    if (error) {
+      console.error('출고 준비 보고 저장 실패:', error)
+      setErrorMsg('출고 준비 보고 저장 중 오류가 발생했습니다.')
+      return
+    }
+
+    setPrepForms(updatedReports)
+    setWorkOrders((prev) =>
+      prev.map((w) =>
+        w.id === selectedOrder.id
+          ? { ...w, extra_spec: nextExtraSpec, status: nextStatus }
+          : w
+      )
+    )
+  }
+
   const handleAddLog = async (e) => {
     e.preventDefault()
     if (!selectedOrder || submitting) return
     setSubmitting(true)
     setErrorMsg('')
 
-    const isPrepOrder = selectedOrder.category === '장비출고준비'
-    const settingDateVal = isPrepOrder ? (formLog.setting_date || null) : null
-    const settingInkVal = isPrepOrder ? (formLog.setting_ink.trim() || null) : null
-    const diluentVal = isPrepOrder ? (formLog.diluent.trim() || null) : null
-
+    const isInkTest = selectedOrder.category === '잉크테스트'
     const nextDayCount = logs.length + 1
     const baseLogPayload = {
       work_order_id: selectedOrder.id,
       day_count: nextDayCount,
       log_date: formLog.log_date,
       author: authorName,
-      leak_status: formLog.leak_status,
-      leak_location: formLog.leak_location.trim() || null,
-      position_status: formLog.position_status,
-      position_detail: formLog.position_detail.trim() || null,
-      viscosity: formLog.viscosity !== '' ? Number(formLog.viscosity) : null,
-      pressure: formLog.pressure !== '' ? Number(formLog.pressure) : null,
-      modulation_v: formLog.modulation_v !== '' ? Number(formLog.modulation_v) : null,
-      print_quality: formLog.print_quality,
+      leak_status: isInkTest ? formLog.leak_status : '없음',
+      leak_location: null,
+      position_status: isInkTest ? formLog.position_status : '정상',
+      position_detail: null,
+      viscosity: isInkTest && formLog.viscosity !== '' ? Number(formLog.viscosity) : null,
+      pressure: isInkTest && formLog.pressure !== '' ? Number(formLog.pressure) : null,
+      modulation_v: null,
+      print_quality: isInkTest ? formLog.print_quality : '양호',
       note: formLog.note.trim() || null
     }
 
-    let { data, error } = await supabase
+    const { data, error } = await supabase
       .from('work_order_logs')
-      .insert([
-        {
-          ...baseLogPayload,
-          setting_date: settingDateVal,
-          setting_ink: settingInkVal,
-          diluent: diluentVal
-        }
-      ])
+      .insert([baseLogPayload])
       .select()
       .single()
-
-    if (error && isPrepOrder) {
-      const mergedNote = [
-        settingDateVal ? `Setting 일자: ${settingDateVal}` : '',
-        settingInkVal ? `Setting 잉크: ${settingInkVal}` : '',
-        diluentVal ? `희석제: ${diluentVal}` : '',
-        baseLogPayload.note || ''
-      ]
-        .filter(Boolean)
-        .join('\n')
-
-      const retry = await supabase
-        .from('work_order_logs')
-        .insert([{ ...baseLogPayload, note: mergedNote || null }])
-        .select()
-        .single()
-      data = retry.data
-      error = retry.error
-    }
 
     setSubmitting(false)
     if (error) {
       console.error('보고 등록 실패:', error)
-      setErrorMsg('일일 보고 저장에 실패했습니다.')
+      setErrorMsg('진행 보고 저장에 실패했습니다.')
       return
     }
 
@@ -836,31 +962,44 @@ export default function WorkOrderBoard({ user, isAdmin }) {
 
   const filteredOrders = useMemo(() => {
     return workOrders.filter((w) => {
-      const matchStatus = statusFilter === '전체' || w.status === statusFilter
+      const normalized = normalizeStatus(w.status)
+      const matchStatus = statusFilter === '전체' || normalized === statusFilter
       const q = searchQuery.trim().toLowerCase()
+      const serialsText = getSerialList(w).join(' ').toLowerCase()
       const matchQuery =
         !q ||
         (w.title || '').toLowerCase().includes(q) ||
+        (w.category || '').toLowerCase().includes(q) ||
         (w.company_name || '').toLowerCase().includes(q) ||
         (w.equipment_info || '').toLowerCase().includes(q) ||
-        (w.assigned_to || '').toLowerCase().includes(q)
+        (w.assigned_to || '').toLowerCase().includes(q) ||
+        serialsText.includes(q)
       return matchStatus && matchQuery
     })
   }, [workOrders, statusFilter, searchQuery])
 
   if (selectedOrder) {
-    const isPrepOrder = selectedOrder.category === '장비출고준비'
+    const cat = selectedOrder.category || '잉크테스트'
+    const isPrepOrder = cat === '장비출고준비'
+    const isInkTest = cat === '잉크테스트'
+    const isInspectOrder = cat === '장비점검'
+    const currentStatus = normalizeStatus(selectedOrder.status)
+
     const baseVisc = Number(selectedOrder.base_viscosity) || DEFAULT_VISCOSITY
     const basePress = Number(selectedOrder.base_pressure) || DEFAULT_PRESSURE
     const targetDays = Number(selectedOrder.target_days) || 23
     const progressPct = Math.min(100, Math.round((logs.length / targetDays) * 100))
+
     const inkDisplay = getInkDisplay(selectedOrder)
     const serialList = getSerialList(selectedOrder)
+    const inspectInkNo = getSpecValue(selectedOrder, 'inspect_ink_no')
     const inkNoDisplay = getSpecValue(selectedOrder, 'ink_no')
     const solventNoDisplay = getSpecValue(selectedOrder, 'solvent_no')
     const deliveryDateDisplay = getSpecValue(selectedOrder, 'delivery_date')
+    const accessoriesDisplay = getSpecValue(selectedOrder, 'accessories')
     const orderSheetImage = getSpecValue(selectedOrder, 'order_sheet_image')
     const orderSheetName = getSpecValue(selectedOrder, 'order_sheet_name')
+    const isSameDay = Boolean(getSpecValue(selectedOrder, 'is_same_day'))
 
     const leakIssues = logs.filter((l) => l.leak_status !== '없음').length
     const posIssues = logs.filter((l) => l.position_status !== '정상').length
@@ -877,6 +1016,9 @@ export default function WorkOrderBoard({ user, isAdmin }) {
         ? (validPress.reduce((a, b) => a + b, 0) / validPress.length).toFixed(2)
         : basePress.toFixed(2)
 
+    const prepSerialKeys = Object.keys(prepForms)
+    const completedPrepCount = prepSerialKeys.filter((sn) => prepForms[sn]?.completed).length
+
     return (
       <div style={styles.page}>
         {errorMsg && <div style={styles.errorBox}>{errorMsg}</div>}
@@ -889,15 +1031,15 @@ export default function WorkOrderBoard({ user, isAdmin }) {
 
           <div style={styles.buttonRow}>
             <span style={{ fontSize: '12px', color: '#64748b' }}>상태 변경:</span>
-            {['진행중', '주의', '완료'].map((st) => {
-              const active = selectedOrder.status === st
+            {['진행중', '완료'].map((st) => {
+              const active = currentStatus === st
               return (
                 <button
                   key={st}
                   type="button"
                   onClick={() => handleStatusChange(st)}
                   style={{
-                    padding: '6px 12px',
+                    padding: '6px 14px',
                     borderRadius: '8px',
                     fontSize: '12px',
                     fontWeight: '600',
@@ -918,9 +1060,16 @@ export default function WorkOrderBoard({ user, isAdmin }) {
           <div style={styles.headerRow}>
             <div style={{ flex: 1, minWidth: '280px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '6px' }}>
-                <span style={getStatusBadgeStyle(selectedOrder.status)}>{selectedOrder.status}</span>
+                <span style={getStatusBadgeStyle(currentStatus)}>{currentStatus}</span>
+                {isSameDay && (
+                  <span style={{ padding: '3px 8px', borderRadius: '6px', fontSize: '11px', fontWeight: '600', backgroundColor: '#f1f5f9', color: '#334155' }}>
+                    당일 업무
+                  </span>
+                )}
                 <span style={{ fontSize: '12px', color: '#64748b', fontWeight: '500' }}>
-                  {selectedOrder.category} · {selectedOrder.company_name || '미지정'} · {selectedOrder.equipment_info || '장비 미지정'}
+                  {cat}
+                  {selectedOrder.company_name ? ` · ${selectedOrder.company_name}` : ''}
+                  {selectedOrder.equipment_info ? ` · ${selectedOrder.equipment_info}` : ''}
                 </span>
               </div>
               <h1 style={{ margin: 0, fontSize: '20px', fontWeight: '700', color: '#0f172a' }}>
@@ -931,9 +1080,12 @@ export default function WorkOrderBoard({ user, isAdmin }) {
                   {selectedOrder.summary}
                 </p>
               )}
+
               {serialList.length > 0 && (
                 <div style={{ marginTop: '10px', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                  <span style={{ fontSize: '12px', fontWeight: '600', color: '#475569' }}>출고 장비 S/N:</span>
+                  <span style={{ fontSize: '12px', fontWeight: '600', color: '#475569' }}>
+                    {isPrepOrder ? '출고 장비 S/N:' : '장비 S/N:'}
+                  </span>
                   {serialList.map((sn, idx) => (
                     <span
                       key={`${sn}-${idx}`}
@@ -952,6 +1104,13 @@ export default function WorkOrderBoard({ user, isAdmin }) {
                   ))}
                 </div>
               )}
+
+              {isPrepOrder && accessoriesDisplay && (
+                <div style={{ marginTop: '8px', fontSize: '12px', color: '#334155' }}>
+                  <span style={{ color: '#64748b', fontWeight: '600' }}>출고 구성품 / 액세서리: </span>
+                  <strong>{accessoriesDisplay}</strong>
+                </div>
+              )}
             </div>
 
             <div style={{ fontSize: '12px', color: '#475569', textAlign: 'right', lineHeight: '1.65' }}>
@@ -959,6 +1118,11 @@ export default function WorkOrderBoard({ user, isAdmin }) {
               {inkDisplay && (
                 <div>
                   잉크: <strong>{inkDisplay}</strong>
+                </div>
+              )}
+              {isInspectOrder && inspectInkNo && (
+                <div>
+                  잉크No.: <strong>{inspectInkNo}</strong>
                 </div>
               )}
               {inkNoDisplay && (
@@ -974,6 +1138,11 @@ export default function WorkOrderBoard({ user, isAdmin }) {
               {deliveryDateDisplay && (
                 <div>
                   납품 예정일: <strong>{deliveryDateDisplay}</strong>
+                </div>
+              )}
+              {!deliveryDateDisplay && selectedOrder.start_date && (
+                <div>
+                  작업 예정일: <strong>{selectedOrder.start_date}</strong>
                 </div>
               )}
               {orderSheetImage && (
@@ -993,8 +1162,8 @@ export default function WorkOrderBoard({ user, isAdmin }) {
                       src={orderSheetImage}
                       alt="발주서 썸네일"
                       style={{
-                        width: '28px',
-                        height: '28px',
+                        width: '26px',
+                        height: '26px',
                         borderRadius: '5px',
                         objectFit: 'cover',
                         border: '1px solid #cbd5e1'
@@ -1008,464 +1177,605 @@ export default function WorkOrderBoard({ user, isAdmin }) {
             </div>
           </div>
 
-          <div style={styles.kpiGrid}>
-            <div style={styles.kpiCard}>
-              <div style={styles.kpiLabel}>진행 현황</div>
-              <div style={styles.kpiValue}>{logs.length} / {targetDays}일 ({progressPct}%)</div>
-            </div>
-            <div style={styles.kpiCard}>
-              <div style={styles.kpiLabel}>누유 / 대전 포지션 이상</div>
-              <div style={styles.kpiValue}>
-                누유 <span style={{ color: leakIssues > 0 ? '#dc2626' : '#15803d' }}>{leakIssues}건</span> · 이탈{' '}
-                <span style={{ color: posIssues > 0 ? '#d97706' : '#15803d' }}>{posIssues}건</span>
+          {isInkTest && (
+            <div style={styles.kpiGrid}>
+              <div style={styles.kpiCard}>
+                <div style={styles.kpiLabel}>진행 현황</div>
+                <div style={styles.kpiValue}>{logs.length} / {targetDays}일 ({progressPct}%)</div>
+              </div>
+              <div style={styles.kpiCard}>
+                <div style={styles.kpiLabel}>누유 / 대전 포지션 이상</div>
+                <div style={styles.kpiValue}>
+                  누유 <span style={{ color: leakIssues > 0 ? '#dc2626' : '#15803d' }}>{leakIssues}건</span> · 이탈{' '}
+                  <span style={{ color: posIssues > 0 ? '#d97706' : '#15803d' }}>{posIssues}건</span>
+                </div>
+              </div>
+              <div style={styles.kpiCard}>
+                <div style={styles.kpiLabel}>평균 점도</div>
+                <div style={styles.kpiValue}>
+                  {avgVisc} <span style={{ fontSize: '12px', fontWeight: '500', color: '#64748b' }}>ms</span>
+                </div>
+              </div>
+              <div style={styles.kpiCard}>
+                <div style={styles.kpiLabel}>평균 압력</div>
+                <div style={styles.kpiValue}>
+                  {avgPress} <span style={{ fontSize: '12px', fontWeight: '500', color: '#64748b' }}>bar</span>
+                </div>
               </div>
             </div>
-            <div style={styles.kpiCard}>
-              <div style={styles.kpiLabel}>평균 점도</div>
-              <div style={styles.kpiValue}>
-                {avgVisc} <span style={{ fontSize: '12px', fontWeight: '500', color: '#64748b' }}>ms</span>
-              </div>
-            </div>
-            <div style={styles.kpiCard}>
-              <div style={styles.kpiLabel}>평균 압력</div>
-              <div style={styles.kpiValue}>
-                {avgPress} <span style={{ fontSize: '12px', fontWeight: '500', color: '#64748b' }}>bar</span>
-              </div>
-            </div>
-          </div>
+          )}
         </div>
 
-        <div style={styles.subTabs}>
-          <button
-            type="button"
-            onClick={() => setActiveTab('feed')}
-            style={{
-              padding: '10px 16px',
-              border: 'none',
-              borderBottom: activeTab === 'feed' ? '2px solid #2563eb' : '2px solid transparent',
-              backgroundColor: 'transparent',
-              color: activeTab === 'feed' ? '#2563eb' : '#64748b',
-              fontWeight: '600',
-              fontSize: '13px',
-              cursor: 'pointer'
-            }}
-          >
-            진행 보고 피드 ({logs.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('metrics')}
-            style={{
-              padding: '10px 16px',
-              border: 'none',
-              borderBottom: activeTab === 'metrics' ? '2px solid #2563eb' : '2px solid transparent',
-              backgroundColor: 'transparent',
-              color: activeTab === 'metrics' ? '#2563eb' : '#64748b',
-              fontWeight: '600',
-              fontSize: '13px',
-              cursor: 'pointer'
-            }}
-          >
-            점도(ms) · 압력(bar) 누적표
-          </button>
-        </div>
-
-        {activeTab === 'feed' ? (
-          <div style={styles.detailLayout}>
-            <form onSubmit={handleAddLog} style={{ ...styles.panel, display: 'flex', flexDirection: 'column', gap: '14px' }}>
-              <h2 style={{ margin: 0, fontSize: '15px', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <Send size={16} color="#2563eb" />
-                진행 사항 보고 등록
-              </h2>
-
-              <div style={styles.formGroup}>
-                <label style={styles.label}>점검 일자</label>
-                <input
-                  type="date"
-                  value={formLog.log_date}
-                  onChange={(e) => setFormLog({ ...formLog, log_date: e.target.value })}
-                  style={styles.input}
-                />
+        {isPrepOrder ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            <div style={{ ...styles.panel, padding: '14px 18px', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', fontSize: '13px' }}>
+                <strong>장비별 출고 준비 보고등록표</strong>
+                <span style={{ color: '#64748b' }}>
+                  출고 준비 완료: <strong style={{ color: '#0f172a' }}>{completedPrepCount} / {prepSerialKeys.length}대</strong>
+                </span>
               </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', fontSize: '12px', color: '#475569' }}>
+                {inkNoDisplay && (
+                  <span>잉크 넘버: <strong style={{ color: '#0f172a' }}>{inkNoDisplay}</strong></span>
+                )}
+                {solventNoDisplay && (
+                  <span>솔벤트 넘버: <strong style={{ color: '#0f172a' }}>{solventNoDisplay}</strong></span>
+                )}
+              </div>
+            </div>
 
-              {isPrepOrder && (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', padding: '12px', backgroundColor: '#f8fafc', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
-                  <div style={styles.formGroup}>
-                    <label style={styles.label}>Setting 일자</label>
-                    <input
-                      type="date"
-                      value={formLog.setting_date}
-                      onChange={(e) => setFormLog({ ...formLog, setting_date: e.target.value })}
-                      style={styles.input}
-                    />
-                  </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(380px, 1fr))',
+                gap: '16px'
+              }}
+            >
+              {prepSerialKeys.map((sn, index) => {
+                const entry = prepForms[sn] || {}
+                const isDone = Boolean(entry.completed)
+                const isSavingThis = savingPrepSn === sn
+
+                return (
+                  <div
+                    key={sn}
+                    style={{
+                      ...styles.panel,
+                      border: isDone ? '1px solid #86efac' : '1px solid #e2e8f0',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '12px'
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', paddingBottom: '10px', borderBottom: '1px solid #f1f5f9' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <span style={{ padding: '2px 8px', borderRadius: '6px', backgroundColor: '#0f172a', color: '#ffffff', fontSize: '11px', fontWeight: '700' }}>
+                          #{index + 1}
+                        </span>
+                        <span style={{ fontSize: '15px', fontWeight: '700', color: '#0f172a' }}>
+                          S/N: {sn}
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={isSavingThis}
+                        onClick={() => handleSavePrepReport(sn, !isDone)}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '5px',
+                          padding: '6px 12px',
+                          borderRadius: '999px',
+                          fontSize: '12px',
+                          fontWeight: '600',
+                          cursor: 'pointer',
+                          border: isDone ? '1px solid #16a34a' : '1px solid #cbd5e1',
+                          backgroundColor: isDone ? '#dcfce7' : '#f8fafc',
+                          color: isDone ? '#166534' : '#475569'
+                        }}
+                      >
+                        {isDone ? <CheckCircle2 size={14} /> : <Circle size={14} />}
+                        {isDone ? '준비 완료됨' : '준비 완료 체크'}
+                      </button>
+                    </div>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '8px' }}>
+                      <div style={styles.formGroup}>
+                        <label style={styles.label}>Setting 일자</label>
+                        <input
+                          type="date"
+                          value={entry.setting_date || ''}
+                          onChange={(e) => handlePrepFieldChange(sn, 'setting_date', e.target.value)}
+                          style={styles.input}
+                        />
+                      </div>
+                      <div style={styles.formGroup}>
+                        <label style={styles.label}>Setting 잉크</label>
+                        <input
+                          type="text"
+                          value={entry.setting_ink || ''}
+                          onChange={(e) => handlePrepFieldChange(sn, 'setting_ink', e.target.value)}
+                          placeholder={DEFAULT_INK_NO}
+                          style={styles.input}
+                        />
+                      </div>
+                      <div style={styles.formGroup}>
+                        <label style={styles.label}>희석제</label>
+                        <input
+                          type="text"
+                          value={entry.diluent || ''}
+                          onChange={(e) => handlePrepFieldChange(sn, 'diluent', e.target.value)}
+                          placeholder={DEFAULT_SOLVENT_NO}
+                          style={styles.input}
+                        />
+                      </div>
+                    </div>
+
                     <div style={styles.formGroup}>
-                      <label style={styles.label}>Setting 잉크</label>
+                      <label style={styles.label}>출고 구성품 / 액세서리</label>
                       <input
                         type="text"
-                        value={formLog.setting_ink}
-                        onChange={(e) => setFormLog({ ...formLog, setting_ink: e.target.value })}
-                        placeholder="예: CMS INK"
+                        value={entry.accessories || ''}
+                        onChange={(e) => handlePrepFieldChange(sn, 'accessories', e.target.value)}
+                        placeholder="동봉 구성품 및 액세서리 기입"
                         style={styles.input}
                       />
                     </div>
+
                     <div style={styles.formGroup}>
-                      <label style={styles.label}>희석제</label>
-                      <input
-                        type="text"
-                        value={formLog.diluent}
-                        onChange={(e) => setFormLog({ ...formLog, diluent: e.target.value })}
-                        placeholder="예: 솔벤트/희석제명"
-                        style={styles.input}
-                      />
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-                <div style={styles.formGroup}>
-                  <label style={styles.label}>점도 (단위: ms)</label>
-                  <input
-                    type="number"
-                    step="1"
-                    value={formLog.viscosity}
-                    onChange={(e) => setFormLog({ ...formLog, viscosity: e.target.value })}
-                    style={styles.input}
-                  />
-                </div>
-                <div style={styles.formGroup}>
-                  <label style={styles.label}>압력 (단위: bar)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={formLog.pressure}
-                    onChange={(e) => setFormLog({ ...formLog, pressure: e.target.value })}
-                    style={styles.input}
-                  />
-                </div>
-              </div>
-
-              <div style={styles.formGroup}>
-                <label style={styles.label}>잉크 누유</label>
-                <div style={styles.choiceGrid3}>
-                  {['없음', '미세맺힘', '누유발생'].map((opt) => {
-                    const active = formLog.leak_status === opt
-                    return (
-                      <button
-                        key={opt}
-                        type="button"
-                        onClick={() => setFormLog({ ...formLog, leak_status: opt })}
-                        style={{
-                          padding: '8px 6px',
-                          borderRadius: '8px',
-                          fontSize: '12px',
-                          fontWeight: '600',
-                          cursor: 'pointer',
-                          border: active ? '1px solid #0f172a' : '1px solid #cbd5e1',
-                          backgroundColor: active ? '#0f172a' : '#f8fafc',
-                          color: active ? '#ffffff' : '#334155'
-                        }}
-                      >
-                        {opt}
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
-
-              <div style={styles.formGroup}>
-                <label style={styles.label}>대전 시 Ink Position</label>
-                <div style={styles.choiceGrid3}>
-                  {['정상', '미세이탈', '이탈(보정필요)'].map((opt) => {
-                    const active = formLog.position_status === opt
-                    return (
-                      <button
-                        key={opt}
-                        type="button"
-                        onClick={() => setFormLog({ ...formLog, position_status: opt })}
-                        style={{
-                          padding: '8px 6px',
-                          borderRadius: '8px',
-                          fontSize: '12px',
-                          fontWeight: '600',
-                          cursor: 'pointer',
-                          border: active ? '1px solid #0f172a' : '1px solid #cbd5e1',
-                          backgroundColor: active ? '#0f172a' : '#f8fafc',
-                          color: active ? '#ffffff' : '#334155'
-                        }}
-                      >
-                        {opt}
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
-
-              <div style={styles.formGroup}>
-                <label style={styles.label}>인쇄 퀄리티</label>
-                <div style={styles.choiceGrid3}>
-                  {['양호', '보통', '불량'].map((opt) => {
-                    const active = formLog.print_quality === opt
-                    return (
-                      <button
-                        key={opt}
-                        type="button"
-                        onClick={() => setFormLog({ ...formLog, print_quality: opt })}
-                        style={{
-                          padding: '8px 6px',
-                          borderRadius: '8px',
-                          fontSize: '12px',
-                          fontWeight: '600',
-                          cursor: 'pointer',
-                          border: active ? '1px solid #0f172a' : '1px solid #cbd5e1',
-                          backgroundColor: active ? '#0f172a' : '#f8fafc',
-                          color: active ? '#ffffff' : '#334155'
-                        }}
-                      >
-                        {opt}
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
-
-              <div style={styles.formGroup}>
-                <label style={styles.label}>진행 사항 / 점도·포지션 특이사항</label>
-                <textarea
-                  rows={3}
-                  value={formLog.note}
-                  onChange={(e) => setFormLog({ ...formLog, note: e.target.value })}
-                  placeholder="누유 여부, 대전 시 포지션 편향 방향, 점도 변동 및 조치 내용 기입"
-                  style={styles.textarea}
-                />
-              </div>
-
-              <button type="submit" disabled={submitting} style={{ ...styles.btnPrimary, justifyContent: 'center', width: '100%' }}>
-                {submitting ? '저장 중...' : '보고 등록'}
-              </button>
-            </form>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              {(serialList.length > 0 || inkNoDisplay || solventNoDisplay) && (
-                <div
-                  style={{
-                    ...styles.panel,
-                    padding: '12px 16px',
-                    backgroundColor: '#f8fafc',
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    alignItems: 'center',
-                    gap: '12px',
-                    fontSize: '12px',
-                    color: '#334155'
-                  }}
-                >
-                  {serialList.length > 0 && (
-                    <div>
-                      <span style={{ color: '#64748b' }}>S/N: </span>
-                      <strong style={{ color: '#0f172a' }}>{serialList.join(', ')}</strong>
-                    </div>
-                  )}
-                  {inkNoDisplay && (
-                    <div>
-                      <span style={{ color: '#64748b' }}>잉크 넘버: </span>
-                      <strong style={{ color: '#0f172a' }}>{inkNoDisplay}</strong>
-                    </div>
-                  )}
-                  {solventNoDisplay && (
-                    <div>
-                      <span style={{ color: '#64748b' }}>솔벤트 넘버: </span>
-                      <strong style={{ color: '#0f172a' }}>{solventNoDisplay}</strong>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {loadingLogs ? (
-                <div style={{ ...styles.panel, textAlign: 'center', color: '#64748b', fontSize: '13px' }}>
-                  보고 이력을 불러오는 중입니다...
-                </div>
-              ) : logs.length === 0 ? (
-                <div style={{ ...styles.panel, textAlign: 'center', color: '#64748b', fontSize: '13px' }}>
-                  등록된 진행 보고가 없습니다. 좌측 폼에서 첫 점검 결과를 등록해 주세요.
-                </div>
-              ) : (
-                logs.map((log, idx) => {
-                  const viscVal = log.viscosity != null ? Number(log.viscosity) : null
-                  const pressVal = log.pressure != null ? Number(log.pressure) : null
-                  const viscDiff = viscVal != null ? viscVal - baseVisc : null
-                  const pressDiff = pressVal != null ? (pressVal - basePress).toFixed(2) : null
-                  const logSettingDate = log.setting_date || null
-                  const logSettingInk = log.setting_ink || null
-                  const logDiluent = log.diluent || null
-
-                  return (
-                    <div key={log.id} style={{ ...styles.panel, padding: '16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '8px', paddingBottom: '10px', borderBottom: '1px solid #f1f5f9' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          <span style={{ padding: '2px 8px', borderRadius: '6px', backgroundColor: '#0f172a', color: '#ffffff', fontSize: '11px', fontWeight: '700' }}>
-                            #{logs.length - idx}
-                          </span>
-                          <span style={{ fontSize: '14px', fontWeight: '700', color: '#0f172a' }}>{log.log_date}</span>
-                          <span style={{ fontSize: '12px', color: '#64748b' }}>작성: {log.author || authorName}</span>
-                        </div>
-
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', fontSize: '11px', fontWeight: '600' }}>
-                          <span style={{
-                            padding: '3px 8px',
-                            borderRadius: '6px',
-                            backgroundColor: log.leak_status === '없음' ? '#dcfce7' : '#fee2e2',
-                            color: log.leak_status === '없음' ? '#166534' : '#991b1b'
-                          }}>
-                            누유: {log.leak_status}
-                          </span>
-                          <span style={{
-                            padding: '3px 8px',
-                            borderRadius: '6px',
-                            backgroundColor: log.position_status === '정상' ? '#dcfce7' : '#fef3c7',
-                            color: log.position_status === '정상' ? '#166534' : '#92400e'
-                          }}>
-                            대전 포지션: {log.position_status}
-                          </span>
-                          <span style={{ padding: '3px 8px', borderRadius: '6px', backgroundColor: '#f1f5f9', color: '#334155' }}>
-                            품질: {log.print_quality}
-                          </span>
-                          {(isAdmin || log.author === authorName) && (
+                      <label style={styles.label}>잉크 누유</label>
+                      <div style={styles.choiceGrid3}>
+                        {['없음', '미세맺힘', '누유발생'].map((opt) => {
+                          const active = (entry.leak_status || '없음') === opt
+                          return (
                             <button
+                              key={opt}
                               type="button"
-                              onClick={() => handleDeleteLog(log.id)}
-                              title="삭제"
-                              style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#94a3b8', padding: '2px' }}
+                              onClick={() => handlePrepFieldChange(sn, 'leak_status', opt)}
+                              style={{
+                                padding: '7px 6px',
+                                borderRadius: '8px',
+                                fontSize: '12px',
+                                fontWeight: '600',
+                                cursor: 'pointer',
+                                border: active ? '1px solid #0f172a' : '1px solid #cbd5e1',
+                                backgroundColor: active ? '#0f172a' : '#f8fafc',
+                                color: active ? '#ffffff' : '#334155'
+                              }}
                             >
-                              <Trash2 size={14} />
+                              {opt}
                             </button>
-                          )}
-                        </div>
+                          )
+                        })}
                       </div>
-
-                      {(serialList.length > 0 || inkNoDisplay || solventNoDisplay) && (
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', fontSize: '12px', color: '#475569' }}>
-                          {serialList.length > 0 && (
-                            <div>
-                              <span>S/N: </span>
-                              <strong style={{ color: '#0f172a' }}>{serialList.join(', ')}</strong>
-                            </div>
-                          )}
-                          {inkNoDisplay && (
-                            <div>
-                              <span>잉크 넘버: </span>
-                              <strong style={{ color: '#0f172a' }}>{inkNoDisplay}</strong>
-                            </div>
-                          )}
-                          {solventNoDisplay && (
-                            <div>
-                              <span>솔벤트 넘버: </span>
-                              <strong style={{ color: '#0f172a' }}>{solventNoDisplay}</strong>
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      {(logSettingDate || logSettingInk || logDiluent) && (
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px', backgroundColor: '#eff6ff', padding: '8px 12px', borderRadius: '8px', fontSize: '12px', color: '#1e3a8a' }}>
-                          {logSettingDate && (
-                            <div>
-                              <span>Setting 일자: </span>
-                              <strong>{logSettingDate}</strong>
-                            </div>
-                          )}
-                          {logSettingInk && (
-                            <div>
-                              <span>Setting 잉크: </span>
-                              <strong>{logSettingInk}</strong>
-                            </div>
-                          )}
-                          {logDiluent && (
-                            <div>
-                              <span>희석제: </span>
-                              <strong>{logDiluent}</strong>
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '8px', backgroundColor: '#f8fafc', padding: '10px 12px', borderRadius: '8px', fontSize: '12px' }}>
-                        <div>
-                          <span style={{ color: '#64748b' }}>점도: </span>
-                          <strong>{viscVal != null ? `${viscVal} ms` : '-'}</strong>
-                          {viscDiff != null && (
-                            <span style={{ color: '#64748b', marginLeft: '4px' }}>
-                              ({viscDiff >= 0 ? `+${viscDiff}` : viscDiff} ms)
-                            </span>
-                          )}
-                        </div>
-                        <div>
-                          <span style={{ color: '#64748b' }}>압력: </span>
-                          <strong>{pressVal != null ? `${pressVal} bar` : '-'}</strong>
-                          {pressDiff != null && (
-                            <span style={{ color: '#64748b', marginLeft: '4px' }}>
-                              ({Number(pressDiff) >= 0 ? `+${pressDiff}` : pressDiff} bar)
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      {log.note && (
-                        <p style={{ margin: 0, fontSize: '13px', color: '#334155', whiteSpace: 'pre-line', lineHeight: '1.5' }}>
-                          {log.note}
-                        </p>
-                      )}
                     </div>
-                  )
-                })
-              )}
+
+                    <div style={styles.formGroup}>
+                      <label style={styles.label}>대전 시 Ink Position</label>
+                      <div style={styles.choiceGrid3}>
+                        {['정상', '미세이탈', '이탈(보정필요)'].map((opt) => {
+                          const active = (entry.position_status || '정상') === opt
+                          return (
+                            <button
+                              key={opt}
+                              type="button"
+                              onClick={() => handlePrepFieldChange(sn, 'position_status', opt)}
+                              style={{
+                                padding: '7px 6px',
+                                borderRadius: '8px',
+                                fontSize: '12px',
+                                fontWeight: '600',
+                                cursor: 'pointer',
+                                border: active ? '1px solid #0f172a' : '1px solid #cbd5e1',
+                                backgroundColor: active ? '#0f172a' : '#f8fafc',
+                                color: active ? '#ffffff' : '#334155'
+                              }}
+                            >
+                              {opt}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+
+                    <div style={styles.formGroup}>
+                      <label style={styles.label}>인쇄 퀄리티</label>
+                      <div style={styles.choiceGrid3}>
+                        {['양호', '보통', '불량'].map((opt) => {
+                          const active = (entry.print_quality || '양호') === opt
+                          return (
+                            <button
+                              key={opt}
+                              type="button"
+                              onClick={() => handlePrepFieldChange(sn, 'print_quality', opt)}
+                              style={{
+                                padding: '7px 6px',
+                                borderRadius: '8px',
+                                fontSize: '12px',
+                                fontWeight: '600',
+                                cursor: 'pointer',
+                                border: active ? '1px solid #0f172a' : '1px solid #cbd5e1',
+                                backgroundColor: active ? '#0f172a' : '#f8fafc',
+                                color: active ? '#ffffff' : '#334155'
+                              }}
+                            >
+                              {opt}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+
+                    <div style={styles.formGroup}>
+                      <label style={styles.label}>특이사항 / 세팅 메모</label>
+                      <textarea
+                        rows={2}
+                        value={entry.note || ''}
+                        onChange={(e) => handlePrepFieldChange(sn, 'note', e.target.value)}
+                        placeholder="장비별 세팅 및 출고 특이사항 입력"
+                        style={styles.textarea}
+                      />
+                    </div>
+
+                    <div style={{ display: 'flex', gap: '8px' }}>
+                      <button
+                        type="button"
+                        disabled={isSavingThis}
+                        onClick={() => handleSavePrepReport(sn)}
+                        style={{ ...styles.btnSecondary, flex: 1, justifyContent: 'center' }}
+                      >
+                        {isSavingThis ? '저장 중...' : '내용 저장'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isSavingThis}
+                        onClick={() => handleSavePrepReport(sn, true)}
+                        style={{ ...styles.btnPrimary, flex: 1, justifyContent: 'center' }}
+                      >
+                        {isDone ? '완료 저장됨' : '준비 완료 처리'}
+                      </button>
+                    </div>
+                  </div>
+                )
+              })}
             </div>
           </div>
         ) : (
-          <div style={styles.tableWrap}>
-            <table style={styles.table}>
-              <thead>
-                <tr>
-                  <th style={styles.th}>일자</th>
-                  <th style={styles.th}>점도 (ms)</th>
-                  <th style={styles.th}>기준 대비 편차</th>
-                  <th style={styles.th}>압력 (bar)</th>
-                  <th style={styles.th}>누유</th>
-                  <th style={styles.th}>대전 Ink Position</th>
-                  <th style={styles.th}>인쇄 품질</th>
-                  <th style={styles.th}>비고</th>
-                </tr>
-              </thead>
-              <tbody>
-                {logs.length === 0 ? (
-                  <tr>
-                    <td colSpan={8} style={{ ...styles.td, textAlign: 'center', color: '#64748b', padding: '24px' }}>
-                      누적 데이터가 없습니다.
-                    </td>
-                  </tr>
-                ) : (
-                  logs.map((log) => {
-                    const viscVal = log.viscosity != null ? Number(log.viscosity) : null
-                    const diff = viscVal != null ? viscVal - baseVisc : null
-                    return (
-                      <tr key={log.id}>
-                        <td style={styles.td}><strong>{log.log_date}</strong></td>
-                        <td style={styles.td}><strong>{viscVal != null ? `${viscVal} ms` : '-'}</strong></td>
-                        <td style={styles.td}>{diff != null ? `${diff >= 0 ? `+${diff}` : diff} ms` : '-'}</td>
-                        <td style={styles.td}><strong>{log.pressure != null ? `${Number(log.pressure)} bar` : '-'}</strong></td>
-                        <td style={styles.td}>{log.leak_status}</td>
-                        <td style={styles.td}>{log.position_status}</td>
-                        <td style={styles.td}>{log.print_quality}</td>
-                        <td style={styles.td}>{log.note || '-'}</td>
+          <>
+            {isInkTest && (
+              <div style={styles.subTabs}>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('feed')}
+                  style={{
+                    padding: '10px 16px',
+                    border: 'none',
+                    borderBottom: activeTab === 'feed' ? '2px solid #2563eb' : '2px solid transparent',
+                    backgroundColor: 'transparent',
+                    color: activeTab === 'feed' ? '#2563eb' : '#64748b',
+                    fontWeight: '600',
+                    fontSize: '13px',
+                    cursor: 'pointer'
+                  }}
+                >
+                  진행 보고 피드 ({logs.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('metrics')}
+                  style={{
+                    padding: '10px 16px',
+                    border: 'none',
+                    borderBottom: activeTab === 'metrics' ? '2px solid #2563eb' : '2px solid transparent',
+                    backgroundColor: 'transparent',
+                    color: activeTab === 'metrics' ? '#2563eb' : '#64748b',
+                    fontWeight: '600',
+                    fontSize: '13px',
+                    cursor: 'pointer'
+                  }}
+                >
+                  점도(ms) · 압력(bar) 누적표
+                </button>
+              </div>
+            )}
+
+            {activeTab === 'feed' || !isInkTest ? (
+              <div style={styles.detailLayout}>
+                <form onSubmit={handleAddLog} style={{ ...styles.panel, display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                  <h2 style={{ margin: 0, fontSize: '15px', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <Send size={16} color="#2563eb" />
+                    {isInkTest ? '진행 사항 보고 등록' : '점검 / 작업 보고 등록'}
+                  </h2>
+
+                  <div style={styles.formGroup}>
+                    <label style={styles.label}>{isInkTest ? '점검 일자' : '보고 일자'}</label>
+                    <input
+                      type="date"
+                      value={formLog.log_date}
+                      onChange={(e) => setFormLog({ ...formLog, log_date: e.target.value })}
+                      style={styles.input}
+                    />
+                  </div>
+
+                  {isInkTest && (
+                    <>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                        <div style={styles.formGroup}>
+                          <label style={styles.label}>점도 (단위: ms)</label>
+                          <input
+                            type="number"
+                            step="1"
+                            value={formLog.viscosity}
+                            onChange={(e) => setFormLog({ ...formLog, viscosity: e.target.value })}
+                            style={styles.input}
+                          />
+                        </div>
+                        <div style={styles.formGroup}>
+                          <label style={styles.label}>압력 (단위: bar)</label>
+                          <input
+                            type="number"
+                            step="0.01"
+                            value={formLog.pressure}
+                            onChange={(e) => setFormLog({ ...formLog, pressure: e.target.value })}
+                            style={styles.input}
+                          />
+                        </div>
+                      </div>
+
+                      <div style={styles.formGroup}>
+                        <label style={styles.label}>잉크 누유</label>
+                        <div style={styles.choiceGrid3}>
+                          {['없음', '미세맺힘', '누유발생'].map((opt) => {
+                            const active = formLog.leak_status === opt
+                            return (
+                              <button
+                                key={opt}
+                                type="button"
+                                onClick={() => setFormLog({ ...formLog, leak_status: opt })}
+                                style={{
+                                  padding: '8px 6px',
+                                  borderRadius: '8px',
+                                  fontSize: '12px',
+                                  fontWeight: '600',
+                                  cursor: 'pointer',
+                                  border: active ? '1px solid #0f172a' : '1px solid #cbd5e1',
+                                  backgroundColor: active ? '#0f172a' : '#f8fafc',
+                                  color: active ? '#ffffff' : '#334155'
+                                }}
+                              >
+                                {opt}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      </div>
+
+                      <div style={styles.formGroup}>
+                        <label style={styles.label}>대전 시 Ink Position</label>
+                        <div style={styles.choiceGrid3}>
+                          {['정상', '미세이탈', '이탈(보정필요)'].map((opt) => {
+                            const active = formLog.position_status === opt
+                            return (
+                              <button
+                                key={opt}
+                                type="button"
+                                onClick={() => setFormLog({ ...formLog, position_status: opt })}
+                                style={{
+                                  padding: '8px 6px',
+                                  borderRadius: '8px',
+                                  fontSize: '12px',
+                                  fontWeight: '600',
+                                  cursor: 'pointer',
+                                  border: active ? '1px solid #0f172a' : '1px solid #cbd5e1',
+                                  backgroundColor: active ? '#0f172a' : '#f8fafc',
+                                  color: active ? '#ffffff' : '#334155'
+                                }}
+                              >
+                                {opt}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      </div>
+
+                      <div style={styles.formGroup}>
+                        <label style={styles.label}>인쇄 퀄리티</label>
+                        <div style={styles.choiceGrid3}>
+                          {['양호', '보통', '불량'].map((opt) => {
+                            const active = formLog.print_quality === opt
+                            return (
+                              <button
+                                key={opt}
+                                type="button"
+                                onClick={() => setFormLog({ ...formLog, print_quality: opt })}
+                                style={{
+                                  padding: '8px 6px',
+                                  borderRadius: '8px',
+                                  fontSize: '12px',
+                                  fontWeight: '600',
+                                  cursor: 'pointer',
+                                  border: active ? '1px solid #0f172a' : '1px solid #cbd5e1',
+                                  backgroundColor: active ? '#0f172a' : '#f8fafc',
+                                  color: active ? '#ffffff' : '#334155'
+                                }}
+                              >
+                                {opt}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    </>
+                  )}
+
+                  <div style={styles.formGroup}>
+                    <label style={styles.label}>
+                      {isInkTest ? '진행 사항 / 점도·포지션 특이사항' : '점검 · 작업 내역 및 조치 결과'}
+                    </label>
+                    <textarea
+                      rows={isInkTest ? 3 : 5}
+                      required={!isInkTest}
+                      value={formLog.note}
+                      onChange={(e) => setFormLog({ ...formLog, note: e.target.value })}
+                      placeholder={
+                        isInkTest
+                          ? '누유 여부, 대전 시 포지션 편향 방향, 점도 변동 및 조치 내용 기입'
+                          : '원인 분석, 부품 교체, 현장 조치 및 완료 내용을 입력하세요.'
+                      }
+                      style={styles.textarea}
+                    />
+                  </div>
+
+                  <button type="submit" disabled={submitting} style={{ ...styles.btnPrimary, justifyContent: 'center', width: '100%' }}>
+                    {submitting ? '저장 중...' : '보고 등록'}
+                  </button>
+                </form>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                  {loadingLogs ? (
+                    <div style={{ ...styles.panel, textAlign: 'center', color: '#64748b', fontSize: '13px' }}>
+                      보고 이력을 불러오는 중입니다...
+                    </div>
+                  ) : logs.length === 0 ? (
+                    <div style={{ ...styles.panel, textAlign: 'center', color: '#64748b', fontSize: '13px' }}>
+                      등록된 보고 이력이 없습니다. 좌측 폼에서 첫 보고를 등록해 주세요.
+                    </div>
+                  ) : (
+                    logs.map((log, idx) => {
+                      const viscVal = log.viscosity != null ? Number(log.viscosity) : null
+                      const pressVal = log.pressure != null ? Number(log.pressure) : null
+                      const viscDiff = viscVal != null ? viscVal - baseVisc : null
+                      const pressDiff = pressVal != null ? (pressVal - basePress).toFixed(2) : null
+
+                      return (
+                        <div key={log.id} style={{ ...styles.panel, padding: '16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '8px', paddingBottom: '10px', borderBottom: '1px solid #f1f5f9' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                              <span style={{ padding: '2px 8px', borderRadius: '6px', backgroundColor: '#0f172a', color: '#ffffff', fontSize: '11px', fontWeight: '700' }}>
+                                #{logs.length - idx}
+                              </span>
+                              <span style={{ fontSize: '14px', fontWeight: '700', color: '#0f172a' }}>{log.log_date}</span>
+                              <span style={{ fontSize: '12px', color: '#64748b' }}>작성: {log.author || authorName}</span>
+                            </div>
+
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', fontSize: '11px', fontWeight: '600' }}>
+                              {isInkTest && (
+                                <>
+                                  <span style={{
+                                    padding: '3px 8px',
+                                    borderRadius: '6px',
+                                    backgroundColor: log.leak_status === '없음' ? '#dcfce7' : '#fee2e2',
+                                    color: log.leak_status === '없음' ? '#166534' : '#991b1b'
+                                  }}>
+                                    누유: {log.leak_status}
+                                  </span>
+                                  <span style={{
+                                    padding: '3px 8px',
+                                    borderRadius: '6px',
+                                    backgroundColor: log.position_status === '정상' ? '#dcfce7' : '#fef3c7',
+                                    color: log.position_status === '정상' ? '#166534' : '#92400e'
+                                  }}>
+                                    대전 포지션: {log.position_status}
+                                  </span>
+                                  <span style={{ padding: '3px 8px', borderRadius: '6px', backgroundColor: '#f1f5f9', color: '#334155' }}>
+                                    품질: {log.print_quality}
+                                  </span>
+                                </>
+                              )}
+                              {(isAdmin || log.author === authorName) && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteLog(log.id)}
+                                  title="삭제"
+                                  style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#94a3b8', padding: '2px' }}
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {isInkTest && (
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '8px', backgroundColor: '#f8fafc', padding: '10px 12px', borderRadius: '8px', fontSize: '12px' }}>
+                              <div>
+                                <span style={{ color: '#64748b' }}>점도: </span>
+                                <strong>{viscVal != null ? `${viscVal} ms` : '-'}</strong>
+                                {viscDiff != null && (
+                                  <span style={{ color: '#64748b', marginLeft: '4px' }}>
+                                    ({viscDiff >= 0 ? `+${viscDiff}` : viscDiff} ms)
+                                  </span>
+                                )}
+                              </div>
+                              <div>
+                                <span style={{ color: '#64748b' }}>압력: </span>
+                                <strong>{pressVal != null ? `${pressVal} bar` : '-'}</strong>
+                                {pressDiff != null && (
+                                  <span style={{ color: '#64748b', marginLeft: '4px' }}>
+                                    ({Number(pressDiff) >= 0 ? `+${pressDiff}` : pressDiff} bar)
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          )}
+
+                          {log.note && (
+                            <p style={{ margin: 0, fontSize: '13px', color: '#334155', whiteSpace: 'pre-line', lineHeight: '1.5' }}>
+                              {log.note}
+                            </p>
+                          )}
+                        </div>
+                      )
+                    })
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div style={styles.tableWrap}>
+                <table style={styles.table}>
+                  <thead>
+                    <tr>
+                      <th style={styles.th}>일자</th>
+                      <th style={styles.th}>점도 (ms)</th>
+                      <th style={styles.th}>기준 대비 편차</th>
+                      <th style={styles.th}>압력 (bar)</th>
+                      <th style={styles.th}>누유</th>
+                      <th style={styles.th}>대전 Ink Position</th>
+                      <th style={styles.th}>인쇄 품질</th>
+                      <th style={styles.th}>비고</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {logs.length === 0 ? (
+                      <tr>
+                        <td colSpan={8} style={{ ...styles.td, textAlign: 'center', color: '#64748b', padding: '24px' }}>
+                          누적 데이터가 없습니다.
+                        </td>
                       </tr>
-                    )
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
+                    ) : (
+                      logs.map((log) => {
+                        const viscVal = log.viscosity != null ? Number(log.viscosity) : null
+                        const diff = viscVal != null ? viscVal - baseVisc : null
+                        return (
+                          <tr key={log.id}>
+                            <td style={styles.td}><strong>{log.log_date}</strong></td>
+                            <td style={styles.td}><strong>{viscVal != null ? `${viscVal} ms` : '-'}</strong></td>
+                            <td style={styles.td}>{diff != null ? `${diff >= 0 ? `+${diff}` : diff} ms` : '-'}</td>
+                            <td style={styles.td}><strong>{log.pressure != null ? `${Number(log.pressure)} bar` : '-'}</strong></td>
+                            <td style={styles.td}>{log.leak_status}</td>
+                            <td style={styles.td}>{log.position_status}</td>
+                            <td style={styles.td}>{log.print_quality}</td>
+                            <td style={styles.td}>{log.note || '-'}</td>
+                          </tr>
+                        )
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </>
         )}
 
         {previewOrderSheet && (
@@ -1539,7 +1849,7 @@ export default function WorkOrderBoard({ user, isAdmin }) {
 
       <div style={styles.filterBar}>
         <div style={styles.filterTabs}>
-          {['전체', '진행중', '주의', '완료'].map((tab) => {
+          {['전체', '진행중', '완료'].map((tab) => {
             const active = statusFilter === tab
             return (
               <button
@@ -1547,7 +1857,7 @@ export default function WorkOrderBoard({ user, isAdmin }) {
                 type="button"
                 onClick={() => setStatusFilter(tab)}
                 style={{
-                  padding: '6px 12px',
+                  padding: '6px 14px',
                   borderRadius: '8px',
                   border: 'none',
                   fontSize: '12px',
@@ -1569,7 +1879,7 @@ export default function WorkOrderBoard({ user, isAdmin }) {
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="업무명, 거래처, 장비, 담당자 검색..."
+            placeholder="업무명, 구분, 거래처, 장비, S/N 검색..."
             style={styles.searchInput}
           />
         </div>
@@ -1586,6 +1896,7 @@ export default function WorkOrderBoard({ user, isAdmin }) {
       ) : (
         <div style={styles.grid3}>
           {filteredOrders.map((order) => {
+            const normalized = normalizeStatus(order.status)
             const cardDeliveryDate = getSpecValue(order, 'delivery_date')
             const cardSerials = getSerialList(order)
             return (
@@ -1598,7 +1909,12 @@ export default function WorkOrderBoard({ user, isAdmin }) {
               >
                 <div>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '10px' }}>
-                    <span style={getStatusBadgeStyle(order.status)}>{order.status}</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <span style={getStatusBadgeStyle(normalized)}>{normalized}</span>
+                      <span style={{ fontSize: '11px', fontWeight: '600', color: '#64748b', backgroundColor: '#f1f5f9', padding: '2px 7px', borderRadius: '6px' }}>
+                        {order.category || '기타'}
+                      </span>
+                    </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                       <span style={{ fontSize: '12px', color: '#94a3b8' }}>
                         {cardDeliveryDate ? `납품예정 ${cardDeliveryDate}` : order.start_date}
@@ -1620,7 +1936,8 @@ export default function WorkOrderBoard({ user, isAdmin }) {
                     {order.title}
                   </h2>
                   <div style={{ fontSize: '12px', color: '#64748b', marginBottom: '6px' }}>
-                    {order.company_name || '-'} · {order.equipment_info || '-'}
+                    {order.company_name || '-'}
+                    {order.equipment_info ? ` · ${order.equipment_info}` : ''}
                   </div>
                   {cardSerials.length > 0 && (
                     <div style={{ fontSize: '12px', color: '#334155', marginBottom: '6px' }}>
@@ -1681,7 +1998,7 @@ export default function WorkOrderBoard({ user, isAdmin }) {
               </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: formOrder.category === '기타' ? '1fr' : '1fr 1fr', gap: '10px' }}>
               <div style={styles.formGroup}>
                 <label style={styles.label}>거래처 / 장소</label>
                 <input
@@ -1691,39 +2008,99 @@ export default function WorkOrderBoard({ user, isAdmin }) {
                   style={styles.input}
                 />
               </div>
-              <div style={styles.formGroup}>
-                <label style={styles.label}>대상 장비</label>
-                <select
-                  value={formOrder.equipment_info}
-                  onChange={(e) => setFormOrder({ ...formOrder, equipment_info: e.target.value })}
-                  style={styles.select}
-                >
-                  {EQUIPMENT_OPTIONS.map((eq) => (
-                    <option key={eq} value={eq}>{eq}</option>
-                  ))}
-                </select>
-              </div>
+              {formOrder.category !== '기타' && (
+                <div style={styles.formGroup}>
+                  <label style={styles.label}>대상 장비</label>
+                  <select
+                    value={formOrder.equipment_info}
+                    onChange={(e) => setFormOrder({ ...formOrder, equipment_info: e.target.value })}
+                    style={styles.select}
+                  >
+                    {EQUIPMENT_OPTIONS.map((eq) => (
+                      <option key={eq} value={eq}>{eq}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
 
             {formOrder.category === '잉크테스트' && (
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', padding: '12px', backgroundColor: '#f8fafc', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                  <div style={styles.formGroup}>
+                    <label style={styles.label}>기존 잉크</label>
+                    <input
+                      type="text"
+                      value={formOrder.source_ink}
+                      onChange={(e) => setFormOrder({ ...formOrder, source_ink: e.target.value })}
+                      placeholder="예: CHEEF INK"
+                      style={styles.input}
+                    />
+                  </div>
+                  <div style={styles.formGroup}>
+                    <label style={styles.label}>신규 / 대상 잉크</label>
+                    <input
+                      type="text"
+                      value={formOrder.target_ink}
+                      onChange={(e) => setFormOrder({ ...formOrder, target_ink: e.target.value })}
+                      placeholder="예: CMS INK"
+                      style={styles.input}
+                    />
+                  </div>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px' }}>
+                  <div style={styles.formGroup}>
+                    <label style={styles.label}>기준 점도 (ms)</label>
+                    <input
+                      type="number"
+                      value={formOrder.base_viscosity}
+                      onChange={(e) => setFormOrder({ ...formOrder, base_viscosity: e.target.value })}
+                      style={styles.input}
+                    />
+                  </div>
+                  <div style={styles.formGroup}>
+                    <label style={styles.label}>기준 압력 (bar)</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      value={formOrder.base_pressure}
+                      onChange={(e) => setFormOrder({ ...formOrder, base_pressure: e.target.value })}
+                      style={styles.input}
+                    />
+                  </div>
+                  <div style={styles.formGroup}>
+                    <label style={styles.label}>목표 일수 (일)</label>
+                    <input
+                      type="number"
+                      min="1"
+                      value={formOrder.target_days}
+                      onChange={(e) => setFormOrder({ ...formOrder, target_days: e.target.value })}
+                      style={styles.input}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {formOrder.category === '장비점검' && (
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', padding: '12px', backgroundColor: '#f8fafc', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
                 <div style={styles.formGroup}>
-                  <label style={styles.label}>기존 잉크</label>
+                  <label style={styles.label}>S/N</label>
                   <input
                     type="text"
-                    value={formOrder.source_ink}
-                    onChange={(e) => setFormOrder({ ...formOrder, source_ink: e.target.value })}
-                    placeholder="예: CHEEF INK"
+                    value={formOrder.serial_no}
+                    onChange={(e) => setFormOrder({ ...formOrder, serial_no: e.target.value })}
+                    placeholder="점검 장비 S/N 입력"
                     style={styles.input}
                   />
                 </div>
                 <div style={styles.formGroup}>
-                  <label style={styles.label}>신규 / 대상 잉크</label>
+                  <label style={styles.label}>잉크No.</label>
                   <input
                     type="text"
-                    value={formOrder.target_ink}
-                    onChange={(e) => setFormOrder({ ...formOrder, target_ink: e.target.value })}
-                    placeholder="예: CMS INK"
+                    value={formOrder.inspect_ink_no}
+                    onChange={(e) => setFormOrder({ ...formOrder, inspect_ink_no: e.target.value })}
+                    placeholder={DEFAULT_INK_NO}
                     style={styles.input}
                   />
                 </div>
@@ -1788,14 +2165,26 @@ export default function WorkOrderBoard({ user, isAdmin }) {
                   </div>
                 </div>
 
-                <div style={styles.formGroup}>
-                  <label style={styles.label}>납품 예정일</label>
-                  <input
-                    type="date"
-                    value={formOrder.delivery_date}
-                    onChange={(e) => setFormOrder({ ...formOrder, delivery_date: e.target.value })}
-                    style={styles.input}
-                  />
+                <div style={{ display: 'grid', gridTemplateColumns: '160px 1fr', gap: '10px' }}>
+                  <div style={styles.formGroup}>
+                    <label style={styles.label}>납품 예정일</label>
+                    <input
+                      type="date"
+                      value={formOrder.delivery_date}
+                      onChange={(e) => setFormOrder({ ...formOrder, delivery_date: e.target.value })}
+                      style={styles.input}
+                    />
+                  </div>
+                  <div style={styles.formGroup}>
+                    <label style={styles.label}>출고 구성품 / 액세서리</label>
+                    <input
+                      type="text"
+                      value={formOrder.accessories}
+                      onChange={(e) => setFormOrder({ ...formOrder, accessories: e.target.value })}
+                      placeholder="예: 전원케이블, 통신케이블, 매뉴얼 등"
+                      style={styles.input}
+                    />
+                  </div>
                 </div>
 
                 <div style={styles.formGroup}>
@@ -1822,8 +2211,8 @@ export default function WorkOrderBoard({ user, isAdmin }) {
                           src={formOrder.order_sheet_image}
                           alt="발주서 미리보기 썸네일"
                           style={{
-                            width: '28px',
-                            height: '28px',
+                            width: '26px',
+                            height: '26px',
                             borderRadius: '5px',
                             objectFit: 'cover',
                             border: '1px solid #cbd5e1'
@@ -1834,6 +2223,28 @@ export default function WorkOrderBoard({ user, isAdmin }) {
                     </div>
                   )}
                 </div>
+              </div>
+            )}
+
+            {(formOrder.category === '현장작업' || formOrder.category === '기타') && (
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', padding: '12px', backgroundColor: '#f8fafc', borderRadius: '10px', border: '1px solid #e2e8f0', alignItems: 'end' }}>
+                <div style={styles.formGroup}>
+                  <label style={styles.label}>작업 예정일</label>
+                  <input
+                    type="date"
+                    value={formOrder.work_date}
+                    onChange={(e) => setFormOrder({ ...formOrder, work_date: e.target.value })}
+                    style={styles.input}
+                  />
+                </div>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', fontWeight: '600', color: '#334155', paddingBottom: '8px', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={formOrder.is_same_day}
+                    onChange={(e) => setFormOrder({ ...formOrder, is_same_day: e.target.checked })}
+                  />
+                  당일 처리 업무지시서
+                </label>
               </div>
             )}
 
