@@ -10,8 +10,10 @@ import {
   Trash2,
   X,
   Image as ImageIcon,
+  FileText,
   CheckCircle2,
-  Circle
+  Circle,
+  ExternalLink
 } from 'lucide-react'
 
 const DEFAULT_VISCOSITY = 7000 // ms
@@ -28,6 +30,7 @@ const EQUIPMENT_OPTIONS = [
 const DEFAULT_EQUIPMENT = 'JET2Neo'
 const DEFAULT_INK_NO = '70000-00000'
 const DEFAULT_SOLVENT_NO = '77001-00000'
+const ORDER_SHEET_ACCEPT = 'image/*,application/pdf,.pdf'
 
 const styles = {
   page: {
@@ -126,7 +129,7 @@ const styles = {
     display: 'inline-flex',
     alignItems: 'center',
     gap: '8px',
-    padding: '5px 10px 5px 5px',
+    padding: '5px 10px 5px 6px',
     borderRadius: '8px',
     border: '1px solid #cbd5e1',
     backgroundColor: '#f8fafc',
@@ -331,11 +334,11 @@ const styles = {
     maxHeight: '90vh',
     overflowY: 'auto'
   },
-  imageModalCard: {
+  previewModalCard: {
     backgroundColor: '#ffffff',
     borderRadius: '12px',
     width: '100%',
-    maxWidth: '820px',
+    maxWidth: '860px',
     padding: '18px',
     boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.25)',
     display: 'flex',
@@ -370,6 +373,16 @@ const styles = {
     color: '#1e293b',
     verticalAlign: 'top'
   }
+}
+
+function isPdfFile(fileName = '', dataUrl = '') {
+  const lowerName = String(fileName || '').toLowerCase()
+  const lowerUrl = String(dataUrl || '').toLowerCase()
+  return (
+    lowerName.endsWith('.pdf') ||
+    lowerUrl.startsWith('data:application/pdf') ||
+    lowerUrl.includes('.pdf')
+  )
 }
 
 function normalizeStatus(status) {
@@ -675,6 +688,14 @@ export default function WorkOrderBoard({ user, isAdmin }) {
     reader.readAsDataURL(file)
   }
 
+  const handleClearOrderSheet = () => {
+    setFormOrder((prev) => ({
+      ...prev,
+      order_sheet_image: '',
+      order_sheet_name: ''
+    }))
+  }
+
   const handleCreateOrder = async (e) => {
     e.preventDefault()
     if (!formOrder.title.trim() || submitting) return
@@ -978,6 +999,43 @@ export default function WorkOrderBoard({ user, isAdmin }) {
     })
   }, [workOrders, statusFilter, searchQuery])
 
+  const renderOrderSheetButton = (fileData, fileName, fallbackLabel = '발주서 보기') => {
+    if (!fileData) return null
+    const isPdf = isPdfFile(fileName, fileData)
+    return (
+      <button
+        type="button"
+        onClick={() =>
+          setPreviewOrderSheet({
+            src: fileData,
+            name: fileName || (isPdf ? '발주서 PDF' : '발주서 사진'),
+            isPdf
+          })
+        }
+        style={styles.thumbBtn}
+        title={isPdf ? '클릭하여 발주서 PDF 미리보기' : '클릭하여 발주서 사진 크게 보기'}
+      >
+        {isPdf ? (
+          <FileText size={16} color="#dc2626" />
+        ) : (
+          <img
+            src={fileData}
+            alt="발주서 썸네일"
+            style={{
+              width: '26px',
+              height: '26px',
+              borderRadius: '5px',
+              objectFit: 'cover',
+              border: '1px solid #cbd5e1'
+            }}
+          />
+        )}
+        {isPdf ? <FileText size={13} color="#dc2626" /> : <ImageIcon size={13} color="#2563eb" />}
+        <span>{fileName ? `${fallbackLabel} (${fileName})` : fallbackLabel}</span>
+      </button>
+    )
+  }
+
   if (selectedOrder) {
     const cat = selectedOrder.category || '잉크테스트'
     const isPrepOrder = cat === '장비출고준비'
@@ -1147,31 +1205,7 @@ export default function WorkOrderBoard({ user, isAdmin }) {
               )}
               {orderSheetImage && (
                 <div style={{ marginTop: '6px', display: 'flex', justifyContent: 'flex-end' }}>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setPreviewOrderSheet({
-                        src: orderSheetImage,
-                        name: orderSheetName || '발주서 사진'
-                      })
-                    }
-                    style={styles.thumbBtn}
-                    title="클릭하여 발주서 사진 크게 보기"
-                  >
-                    <img
-                      src={orderSheetImage}
-                      alt="발주서 썸네일"
-                      style={{
-                        width: '26px',
-                        height: '26px',
-                        borderRadius: '5px',
-                        objectFit: 'cover',
-                        border: '1px solid #cbd5e1'
-                      }}
-                    />
-                    <ImageIcon size={13} color="#2563eb" />
-                    <span>발주서 보기</span>
-                  </button>
+                  {renderOrderSheetButton(orderSheetImage, orderSheetName, '발주서 보기')}
                 </div>
               )}
             </div>
@@ -1780,32 +1814,57 @@ export default function WorkOrderBoard({ user, isAdmin }) {
 
         {previewOrderSheet && (
           <div style={styles.modalOverlay} onClick={() => setPreviewOrderSheet(null)}>
-            <div style={styles.imageModalCard} onClick={(e) => e.stopPropagation()}>
+            <div style={styles.previewModalCard} onClick={(e) => e.stopPropagation()}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px' }}>
                 <h3 style={{ margin: 0, fontSize: '15px', fontWeight: '700', color: '#0f172a' }}>
                   {previewOrderSheet.name}
                 </h3>
-                <button
-                  type="button"
-                  onClick={() => setPreviewOrderSheet(null)}
-                  style={styles.deleteBadgeBtn}
-                  title="닫기"
-                >
-                  <X size={14} />
-                </button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <a
+                    href={previewOrderSheet.src}
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{ ...styles.btnSmallSecondary, textDecoration: 'none' }}
+                  >
+                    <ExternalLink size={13} />
+                    새 창에서 열기
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewOrderSheet(null)}
+                    style={styles.deleteBadgeBtn}
+                    title="닫기"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
               </div>
-              <img
-                src={previewOrderSheet.src}
-                alt={previewOrderSheet.name}
-                style={{
-                  width: '100%',
-                  maxHeight: '75vh',
-                  objectFit: 'contain',
-                  borderRadius: '8px',
-                  border: '1px solid #e2e8f0',
-                  backgroundColor: '#f8fafc'
-                }}
-              />
+              {previewOrderSheet.isPdf ? (
+                <iframe
+                  src={previewOrderSheet.src}
+                  title={previewOrderSheet.name}
+                  style={{
+                    width: '100%',
+                    height: '72vh',
+                    border: '1px solid #e2e8f0',
+                    borderRadius: '8px',
+                    backgroundColor: '#f8fafc'
+                  }}
+                />
+              ) : (
+                <img
+                  src={previewOrderSheet.src}
+                  alt={previewOrderSheet.name}
+                  style={{
+                    width: '100%',
+                    maxHeight: '75vh',
+                    objectFit: 'contain',
+                    borderRadius: '8px',
+                    border: '1px solid #e2e8f0',
+                    backgroundColor: '#f8fafc'
+                  }}
+                />
+              )}
             </div>
           </div>
         )}
@@ -2188,37 +2247,26 @@ export default function WorkOrderBoard({ user, isAdmin }) {
                 </div>
 
                 <div style={styles.formGroup}>
-                  <label style={styles.label}>발주서 사진 등록</label>
+                  <label style={styles.label}>발주서 파일 등록 (사진 또는 PDF)</label>
                   <input
                     type="file"
-                    accept="image/*"
+                    accept={ORDER_SHEET_ACCEPT}
                     onChange={handleOrderSheetFileChange}
                     style={{ fontSize: '12px', color: '#334155' }}
                   />
                   {formOrder.order_sheet_image && (
-                    <div style={{ marginTop: '4px' }}>
+                    <div style={{ marginTop: '4px', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      {renderOrderSheetButton(
+                        formOrder.order_sheet_image,
+                        formOrder.order_sheet_name,
+                        '미리보기'
+                      )}
                       <button
                         type="button"
-                        onClick={() =>
-                          setPreviewOrderSheet({
-                            src: formOrder.order_sheet_image,
-                            name: formOrder.order_sheet_name || '발주서 미리보기'
-                          })
-                        }
-                        style={styles.thumbBtn}
+                        onClick={handleClearOrderSheet}
+                        style={styles.btnSmallSecondary}
                       >
-                        <img
-                          src={formOrder.order_sheet_image}
-                          alt="발주서 미리보기 썸네일"
-                          style={{
-                            width: '26px',
-                            height: '26px',
-                            borderRadius: '5px',
-                            objectFit: 'cover',
-                            border: '1px solid #cbd5e1'
-                          }}
-                        />
-                        <span>{formOrder.order_sheet_name || '미리보기'}</span>
+                        제거
                       </button>
                     </div>
                   )}
