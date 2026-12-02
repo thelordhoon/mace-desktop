@@ -31,6 +31,7 @@ const DEFAULT_EQUIPMENT = 'JET2Neo'
 const DEFAULT_INK_NO = '70000-00000'
 const DEFAULT_SOLVENT_NO = '77001-00000'
 const ORDER_SHEET_ACCEPT = 'image/*,application/pdf,.pdf'
+const WORK_ORDER_BUCKET = 'work-orders'
 
 const styles = {
   page: {
@@ -375,9 +376,9 @@ const styles = {
   }
 }
 
-function isPdfFile(fileName = '', dataUrl = '') {
+function isPdfFile(fileName = '', fileUrl = '') {
   const lowerName = String(fileName || '').toLowerCase()
-  const lowerUrl = String(dataUrl || '').toLowerCase()
+  const lowerUrl = String(fileUrl || '').toLowerCase()
   return (
     lowerName.endsWith('.pdf') ||
     lowerUrl.startsWith('data:application/pdf') ||
@@ -454,7 +455,9 @@ function createDefaultOrderForm(authorName) {
     solvent_no: DEFAULT_SOLVENT_NO,
     delivery_date: '',
     accessories: '',
-    order_sheet_image: '',
+    order_sheet_file: null,
+    order_sheet_preview: '',
+    order_sheet_url: '',
     order_sheet_name: '',
     base_viscosity: DEFAULT_VISCOSITY,
     base_pressure: DEFAULT_PRESSURE,
@@ -525,6 +528,30 @@ function createInitialPrepForms(order) {
     }
   })
   return result
+}
+
+async function uploadOrderSheetToStorage(file) {
+  if (!file) return null
+  const rawExt = (file.name.split('.').pop() || '').toLowerCase().replace(/[^a-z0-9]/g, '')
+  const fallbackExt = file.type === 'application/pdf' ? 'pdf' : 'bin'
+  const ext = rawExt || fallbackExt
+  const uniqueName = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`
+  const filePath = `order-sheets/${uniqueName}`
+
+  const { error: uploadError } = await supabase.storage
+    .from(WORK_ORDER_BUCKET)
+    .upload(filePath, file, {
+      cacheControl: '3600',
+      upsert: false,
+      contentType: file.type || undefined
+    })
+
+  if (uploadError) {
+    throw uploadError
+  }
+
+  const { data } = supabase.storage.from(WORK_ORDER_BUCKET).getPublicUrl(filePath)
+  return data?.publicUrl || null
 }
 
 export default function WorkOrderBoard({ user, isAdmin }) {
@@ -641,7 +668,9 @@ export default function WorkOrderBoard({ user, isAdmin }) {
             solvent_no: '',
             delivery_date: '',
             accessories: '',
-            order_sheet_image: '',
+            order_sheet_file: null,
+            order_sheet_preview: '',
+            order_sheet_url: '',
             order_sheet_name: ''
           })
     }))
@@ -677,21 +706,22 @@ export default function WorkOrderBoard({ user, isAdmin }) {
   const handleOrderSheetFileChange = (e) => {
     const file = e.target.files?.[0]
     if (!file) return
-    const reader = new FileReader()
-    reader.onload = () => {
-      setFormOrder((prev) => ({
-        ...prev,
-        order_sheet_image: typeof reader.result === 'string' ? reader.result : '',
-        order_sheet_name: file.name
-      }))
-    }
-    reader.readAsDataURL(file)
+    const previewUrl = URL.createObjectURL(file)
+    setFormOrder((prev) => ({
+      ...prev,
+      order_sheet_file: file,
+      order_sheet_preview: previewUrl,
+      order_sheet_url: '',
+      order_sheet_name: file.name
+    }))
   }
 
   const handleClearOrderSheet = () => {
     setFormOrder((prev) => ({
       ...prev,
-      order_sheet_image: '',
+      order_sheet_file: null,
+      order_sheet_preview: '',
+      order_sheet_url: '',
       order_sheet_name: ''
     }))
   }
@@ -703,6 +733,28 @@ export default function WorkOrderBoard({ user, isAdmin }) {
     setErrorMsg('')
 
     const cat = formOrder.category
+    let orderSheetUrlVal = null
+    let orderSheetNameVal = null
+
+    if (cat === '장비출고준비') {
+      try {
+        if (formOrder.order_sheet_file) {
+          orderSheetUrlVal = await uploadOrderSheetToStorage(formOrder.order_sheet_file)
+          orderSheetNameVal = formOrder.order_sheet_name || formOrder.order_sheet_file.name
+        } else if (formOrder.order_sheet_url) {
+          orderSheetUrlVal = formOrder.order_sheet_url
+          orderSheetNameVal = formOrder.order_sheet_name || null
+        }
+      } catch (uploadErr) {
+        console.error('발주서 Storage 업로드 실패:', uploadErr)
+        setSubmitting(false)
+        setErrorMsg(
+          `발주서 업로드에 실패했습니다. "${WORK_ORDER_BUCKET}" 버킷 및 업로드 정책(INSERT)을 확인해 주세요.`
+        )
+        return
+      }
+    }
+
     const cleanedSerials =
       cat === '장비출고준비'
         ? formOrder.serial_numbers.map((s) => String(s).trim()).filter(Boolean)
@@ -711,8 +763,6 @@ export default function WorkOrderBoard({ user, isAdmin }) {
     const solventNoVal = cat === '장비출고준비' ? (formOrder.solvent_no.trim() || null) : null
     const deliveryDateVal = cat === '장비출고준비' ? (formOrder.delivery_date || null) : null
     const accessoriesVal = cat === '장비출고준비' ? (formOrder.accessories.trim() || null) : null
-    const orderSheetImageVal = cat === '장비출고준비' ? (formOrder.order_sheet_image || null) : null
-    const orderSheetNameVal = cat === '장비출고준비' ? (formOrder.order_sheet_name || null) : null
 
     const inspectSerialVal = cat === '장비점검' ? (formOrder.serial_no.trim() || null) : null
     const inspectInkNoVal = cat === '장비점검' ? (formOrder.inspect_ink_no.trim() || null) : null
@@ -723,9 +773,7 @@ export default function WorkOrderBoard({ user, isAdmin }) {
     const targetDaysVal =
       cat === '잉크테스트'
         ? Number(formOrder.target_days) || 23
-        : isSameDayVal
-          ? 1
-          : 1
+        : 1
 
     const extraSpec = {
       ...(cat === '장비출고준비'
@@ -735,7 +783,8 @@ export default function WorkOrderBoard({ user, isAdmin }) {
             solvent_no: solventNoVal,
             delivery_date: deliveryDateVal,
             accessories: accessoriesVal,
-            order_sheet_image: orderSheetImageVal,
+            order_sheet_url: orderSheetUrlVal,
+            order_sheet_image: orderSheetUrlVal,
             order_sheet_name: orderSheetNameVal,
             prep_reports: {}
           }
@@ -754,7 +803,7 @@ export default function WorkOrderBoard({ user, isAdmin }) {
         : {})
     }
 
-    const basePayload = {
+    const payload = {
       title: formOrder.title.trim(),
       category: cat,
       status: '진행중',
@@ -772,36 +821,16 @@ export default function WorkOrderBoard({ user, isAdmin }) {
       extra_spec: extraSpec
     }
 
-    let { data, error } = await supabase
+    const { data, error } = await supabase
       .from('work_orders')
-      .insert([
-        {
-          ...basePayload,
-          serial_numbers: cleanedSerials,
-          ink_no: inkNoVal,
-          solvent_no: solventNoVal,
-          delivery_date: deliveryDateVal,
-          order_sheet_image: orderSheetImageVal,
-          order_sheet_name: orderSheetNameVal
-        }
-      ])
+      .insert([payload])
       .select()
       .single()
-
-    if (error) {
-      const retry = await supabase
-        .from('work_orders')
-        .insert([basePayload])
-        .select()
-        .single()
-      data = retry.data
-      error = retry.error
-    }
 
     setSubmitting(false)
     if (error) {
       console.error('업무지시서 등록 실패:', error)
-      setErrorMsg('업무지시서 등록 중 오류가 발생했습니다.')
+      setErrorMsg(`업무지시서 등록 중 오류가 발생했습니다. (${error.message || '400'})`)
       return
     }
 
@@ -999,15 +1028,15 @@ export default function WorkOrderBoard({ user, isAdmin }) {
     })
   }, [workOrders, statusFilter, searchQuery])
 
-  const renderOrderSheetButton = (fileData, fileName, fallbackLabel = '발주서 보기') => {
-    if (!fileData) return null
-    const isPdf = isPdfFile(fileName, fileData)
+  const renderOrderSheetButton = (fileSrc, fileName, fallbackLabel = '발주서 보기') => {
+    if (!fileSrc) return null
+    const isPdf = isPdfFile(fileName, fileSrc)
     return (
       <button
         type="button"
         onClick={() =>
           setPreviewOrderSheet({
-            src: fileData,
+            src: fileSrc,
             name: fileName || (isPdf ? '발주서 PDF' : '발주서 사진'),
             isPdf
           })
@@ -1019,7 +1048,7 @@ export default function WorkOrderBoard({ user, isAdmin }) {
           <FileText size={16} color="#dc2626" />
         ) : (
           <img
-            src={fileData}
+            src={fileSrc}
             alt="발주서 썸네일"
             style={{
               width: '26px',
@@ -1055,7 +1084,7 @@ export default function WorkOrderBoard({ user, isAdmin }) {
     const solventNoDisplay = getSpecValue(selectedOrder, 'solvent_no')
     const deliveryDateDisplay = getSpecValue(selectedOrder, 'delivery_date')
     const accessoriesDisplay = getSpecValue(selectedOrder, 'accessories')
-    const orderSheetImage = getSpecValue(selectedOrder, 'order_sheet_image')
+    const orderSheetUrl = getSpecValue(selectedOrder, 'order_sheet_url') || getSpecValue(selectedOrder, 'order_sheet_image')
     const orderSheetName = getSpecValue(selectedOrder, 'order_sheet_name')
     const isSameDay = Boolean(getSpecValue(selectedOrder, 'is_same_day'))
 
@@ -1203,9 +1232,9 @@ export default function WorkOrderBoard({ user, isAdmin }) {
                   작업 예정일: <strong>{selectedOrder.start_date}</strong>
                 </div>
               )}
-              {orderSheetImage && (
+              {orderSheetUrl && (
                 <div style={{ marginTop: '6px', display: 'flex', justifyContent: 'flex-end' }}>
-                  {renderOrderSheetButton(orderSheetImage, orderSheetName, '발주서 보기')}
+                  {renderOrderSheetButton(orderSheetUrl, orderSheetName, '발주서 보기')}
                 </div>
               )}
             </div>
@@ -2254,10 +2283,10 @@ export default function WorkOrderBoard({ user, isAdmin }) {
                     onChange={handleOrderSheetFileChange}
                     style={{ fontSize: '12px', color: '#334155' }}
                   />
-                  {formOrder.order_sheet_image && (
+                  {(formOrder.order_sheet_preview || formOrder.order_sheet_url) && (
                     <div style={{ marginTop: '4px', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                       {renderOrderSheetButton(
-                        formOrder.order_sheet_image,
+                        formOrder.order_sheet_preview || formOrder.order_sheet_url,
                         formOrder.order_sheet_name,
                         '미리보기'
                       )}
