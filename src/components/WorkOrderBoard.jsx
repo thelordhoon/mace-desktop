@@ -13,7 +13,16 @@ import {
 
 const DEFAULT_VISCOSITY = 7000 // ms
 const DEFAULT_PRESSURE = 3.6   // bar
-const CATEGORY_OPTIONS = ['잉크테스트', '장비점검', '현장작업', '기타']
+const CATEGORY_OPTIONS = ['잉크테스트', '장비점검', '장비출고준비', '현장작업', '기타']
+const EQUIPMENT_OPTIONS = [
+  'JET1Neo',
+  'JET2Neo',
+  'JET2Neo S',
+  'JET3up',
+  'JET3up mi',
+  'JET3up pi'
+]
+const DEFAULT_EQUIPMENT = 'JET2Neo'
 
 const styles = {
   page: {
@@ -352,14 +361,26 @@ function getStatusBadgeStyle(status) {
   }
 }
 
+function getSpecValue(order, key) {
+  if (!order) return ''
+  if (order[key]) return order[key]
+  if (order.extra_spec && typeof order.extra_spec === 'object' && order.extra_spec[key]) {
+    return order.extra_spec[key]
+  }
+  return ''
+}
+
 function createDefaultOrderForm(authorName) {
   return {
     title: '',
     category: '잉크테스트',
     company_name: '(주)메이쓰 테스트벤치',
-    equipment_info: 'Leibinger JET3up (60μm)',
+    equipment_info: DEFAULT_EQUIPMENT,
     source_ink: 'CHEEF INK',
     target_ink: 'CMS INK',
+    ink_no: '',
+    solvent_no: '',
+    delivery_date: '',
     base_viscosity: DEFAULT_VISCOSITY,
     base_pressure: DEFAULT_PRESSURE,
     target_days: 23,
@@ -479,7 +500,10 @@ export default function WorkOrderBoard({ user, isAdmin }) {
     setFormOrder((prev) => ({
       ...prev,
       category: nextCategory,
-      ...(nextCategory !== '잉크테스트' ? { source_ink: '', target_ink: '' } : {})
+      ...(nextCategory !== '잉크테스트' ? { source_ink: '', target_ink: '' } : {}),
+      ...(nextCategory !== '장비출고준비'
+        ? { ink_no: '', solvent_no: '', delivery_date: '' }
+        : {})
     }))
   }
 
@@ -489,12 +513,16 @@ export default function WorkOrderBoard({ user, isAdmin }) {
     setSubmitting(true)
     setErrorMsg('')
 
-    const payload = {
+    const inkNoVal = formOrder.ink_no.trim() || null
+    const solventNoVal = formOrder.solvent_no.trim() || null
+    const deliveryDateVal = formOrder.delivery_date || null
+
+    const basePayload = {
       title: formOrder.title.trim(),
       category: formOrder.category,
       status: '진행중',
       company_name: formOrder.company_name.trim() || null,
-      equipment_info: formOrder.equipment_info.trim() || null,
+      equipment_info: formOrder.equipment_info || DEFAULT_EQUIPMENT,
       source_ink: formOrder.source_ink.trim() || null,
       target_ink: formOrder.target_ink.trim() || null,
       base_viscosity: Number(formOrder.base_viscosity) || DEFAULT_VISCOSITY,
@@ -503,14 +531,29 @@ export default function WorkOrderBoard({ user, isAdmin }) {
       start_date: formOrder.start_date,
       assigned_to: formOrder.assigned_to.trim() || authorName,
       created_by: authorName,
-      summary: formOrder.summary.trim() || null
+      summary: formOrder.summary.trim() || null,
+      extra_spec: {
+        ink_no: inkNoVal,
+        solvent_no: solventNoVal,
+        delivery_date: deliveryDateVal
+      }
     }
 
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from('work_orders')
-      .insert([payload])
+      .insert([{ ...basePayload, ink_no: inkNoVal, solvent_no: solventNoVal, delivery_date: deliveryDateVal }])
       .select()
       .single()
+
+    if (error) {
+      const retry = await supabase
+        .from('work_orders')
+        .insert([basePayload])
+        .select()
+        .single()
+      data = retry.data
+      error = retry.error
+    }
 
     setSubmitting(false)
     if (error) {
@@ -646,6 +689,9 @@ export default function WorkOrderBoard({ user, isAdmin }) {
     const targetDays = Number(selectedOrder.target_days) || 23
     const progressPct = Math.min(100, Math.round((logs.length / targetDays) * 100))
     const inkDisplay = getInkDisplay(selectedOrder)
+    const inkNoDisplay = getSpecValue(selectedOrder, 'ink_no')
+    const solventNoDisplay = getSpecValue(selectedOrder, 'solvent_no')
+    const deliveryDateDisplay = getSpecValue(selectedOrder, 'delivery_date')
 
     const leakIssues = logs.filter((l) => l.leak_status !== '없음').length
     const posIssues = logs.filter((l) => l.position_status !== '정상').length
@@ -718,11 +764,26 @@ export default function WorkOrderBoard({ user, isAdmin }) {
               )}
             </div>
 
-            <div style={{ fontSize: '12px', color: '#475569', textAlign: 'right', lineHeight: '1.6' }}>
+            <div style={{ fontSize: '12px', color: '#475569', textAlign: 'right', lineHeight: '1.65' }}>
               <div>담당자: <strong style={{ color: '#0f172a' }}>{selectedOrder.assigned_to || authorName}</strong></div>
               {inkDisplay && (
                 <div>
                   잉크: <strong>{inkDisplay}</strong>
+                </div>
+              )}
+              {inkNoDisplay && (
+                <div>
+                  잉크 넘버: <strong>{inkNoDisplay}</strong>
+                </div>
+              )}
+              {solventNoDisplay && (
+                <div>
+                  솔벤트 넘버: <strong>{solventNoDisplay}</strong>
+                </div>
+              )}
+              {deliveryDateDisplay && (
+                <div>
+                  납품 예정일: <strong>{deliveryDateDisplay}</strong>
                 </div>
               )}
             </div>
@@ -1153,55 +1214,60 @@ export default function WorkOrderBoard({ user, isAdmin }) {
         </div>
       ) : (
         <div style={styles.grid3}>
-          {filteredOrders.map((order) => (
-            <div
-              key={order.id}
-              onClick={() => {
-                if (!manageMode) setSelectedId(order.id)
-              }}
-              style={manageMode ? styles.cardManage : styles.card}
-            >
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '10px' }}>
-                  <span style={getStatusBadgeStyle(order.status)}>{order.status}</span>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span style={{ fontSize: '12px', color: '#94a3b8' }}>{order.start_date}</span>
-                    {manageMode && (
-                      <button
-                        type="button"
-                        disabled={deletingId === order.id}
-                        onClick={(e) => handleDeleteOrder(e, order)}
-                        title="프로젝트 완전 삭제"
-                        style={styles.deleteBadgeBtn}
-                      >
-                        <X size={14} />
-                      </button>
-                    )}
+          {filteredOrders.map((order) => {
+            const cardDeliveryDate = getSpecValue(order, 'delivery_date')
+            return (
+              <div
+                key={order.id}
+                onClick={() => {
+                  if (!manageMode) setSelectedId(order.id)
+                }}
+                style={manageMode ? styles.cardManage : styles.card}
+              >
+                <div>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '10px' }}>
+                    <span style={getStatusBadgeStyle(order.status)}>{order.status}</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <span style={{ fontSize: '12px', color: '#94a3b8' }}>
+                        {cardDeliveryDate ? `납품예정 ${cardDeliveryDate}` : order.start_date}
+                      </span>
+                      {manageMode && (
+                        <button
+                          type="button"
+                          disabled={deletingId === order.id}
+                          onClick={(e) => handleDeleteOrder(e, order)}
+                          title="프로젝트 완전 삭제"
+                          style={styles.deleteBadgeBtn}
+                        >
+                          <X size={14} />
+                        </button>
+                      )}
+                    </div>
                   </div>
+                  <h2 style={{ margin: '0 0 6px 0', fontSize: '16px', fontWeight: '700', color: '#0f172a' }}>
+                    {order.title}
+                  </h2>
+                  <div style={{ fontSize: '12px', color: '#64748b', marginBottom: '8px' }}>
+                    {order.company_name || '-'} · {order.equipment_info || '-'}
+                  </div>
+                  {order.summary && (
+                    <p style={{ margin: 0, fontSize: '12px', color: '#475569', lineHeight: '1.5' }}>
+                      {order.summary}
+                    </p>
+                  )}
                 </div>
-                <h2 style={{ margin: '0 0 6px 0', fontSize: '16px', fontWeight: '700', color: '#0f172a' }}>
-                  {order.title}
-                </h2>
-                <div style={{ fontSize: '12px', color: '#64748b', marginBottom: '8px' }}>
-                  {order.company_name || '-'} · {order.equipment_info || '-'}
-                </div>
-                {order.summary && (
-                  <p style={{ margin: 0, fontSize: '12px', color: '#475569', lineHeight: '1.5' }}>
-                    {order.summary}
-                  </p>
-                )}
-              </div>
 
-              <div style={{ paddingTop: '12px', borderTop: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '12px' }}>
-                <span style={{ color: '#64748b' }}>
-                  담당: {order.assigned_to || authorName}
-                </span>
-                <span style={{ color: manageMode ? '#dc2626' : '#2563eb', fontWeight: '600' }}>
-                  {manageMode ? '우측 상단 X로 삭제' : '보고 열기 →'}
-                </span>
+                <div style={{ paddingTop: '12px', borderTop: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '12px' }}>
+                  <span style={{ color: '#64748b' }}>
+                    담당: {order.assigned_to || authorName}
+                  </span>
+                  <span style={{ color: manageMode ? '#dc2626' : '#2563eb', fontWeight: '600' }}>
+                    {manageMode ? '우측 상단 X로 삭제' : '보고 열기 →'}
+                  </span>
+                </div>
               </div>
-            </div>
-          ))}
+            )
+          })}
         </div>
       )}
 
@@ -1220,7 +1286,7 @@ export default function WorkOrderBoard({ user, isAdmin }) {
                   required
                   value={formOrder.title}
                   onChange={(e) => setFormOrder({ ...formOrder, title: e.target.value })}
-                  placeholder="예: CMS INK 장기 테스트 또는 현장 라인 점검"
+                  placeholder="예: JET2Neo 출고 준비 또는 CMS INK 테스트"
                   style={styles.input}
                 />
               </div>
@@ -1250,12 +1316,15 @@ export default function WorkOrderBoard({ user, isAdmin }) {
               </div>
               <div style={styles.formGroup}>
                 <label style={styles.label}>대상 장비</label>
-                <input
-                  type="text"
+                <select
                   value={formOrder.equipment_info}
                   onChange={(e) => setFormOrder({ ...formOrder, equipment_info: e.target.value })}
-                  style={styles.input}
-                />
+                  style={styles.select}
+                >
+                  {EQUIPMENT_OPTIONS.map((eq) => (
+                    <option key={eq} value={eq}>{eq}</option>
+                  ))}
+                </select>
               </div>
             </div>
 
@@ -1284,28 +1353,41 @@ export default function WorkOrderBoard({ user, isAdmin }) {
               </div>
             )}
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-              <div style={styles.formGroup}>
-                <label style={styles.label}>기준 점도 (ms)</label>
-                <input
-                  type="number"
-                  step="1"
-                  value={formOrder.base_viscosity}
-                  onChange={(e) => setFormOrder({ ...formOrder, base_viscosity: e.target.value })}
-                  style={styles.input}
-                />
+            {formOrder.category === '장비출고준비' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', padding: '12px', backgroundColor: '#f8fafc', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                  <div style={styles.formGroup}>
+                    <label style={styles.label}>잉크 넘버</label>
+                    <input
+                      type="text"
+                      value={formOrder.ink_no}
+                      onChange={(e) => setFormOrder({ ...formOrder, ink_no: e.target.value })}
+                      placeholder="예: INK-2026-001"
+                      style={styles.input}
+                    />
+                  </div>
+                  <div style={styles.formGroup}>
+                    <label style={styles.label}>솔벤트 넘버</label>
+                    <input
+                      type="text"
+                      value={formOrder.solvent_no}
+                      onChange={(e) => setFormOrder({ ...formOrder, solvent_no: e.target.value })}
+                      placeholder="예: SLV-2026-001"
+                      style={styles.input}
+                    />
+                  </div>
+                </div>
+                <div style={styles.formGroup}>
+                  <label style={styles.label}>납품 예정일</label>
+                  <input
+                    type="date"
+                    value={formOrder.delivery_date}
+                    onChange={(e) => setFormOrder({ ...formOrder, delivery_date: e.target.value })}
+                    style={styles.input}
+                  />
+                </div>
               </div>
-              <div style={styles.formGroup}>
-                <label style={styles.label}>기준 압력 (bar)</label>
-                <input
-                  type="number"
-                  step="0.01"
-                  value={formOrder.base_pressure}
-                  onChange={(e) => setFormOrder({ ...formOrder, base_pressure: e.target.value })}
-                  style={styles.input}
-                />
-              </div>
-            </div>
+            )}
 
             <div style={styles.formGroup}>
               <label style={styles.label}>지시 내용 및 목표</label>
