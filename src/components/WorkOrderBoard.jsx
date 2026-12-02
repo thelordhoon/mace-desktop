@@ -8,7 +8,8 @@ import {
   Send,
   RefreshCw,
   Trash2,
-  X
+  X,
+  Image as ImageIcon
 } from 'lucide-react'
 
 const DEFAULT_VISCOSITY = 7000 // ms
@@ -88,6 +89,19 @@ const styles = {
     border: '1px solid #cbd5e1',
     borderRadius: '8px',
     fontSize: '13px',
+    fontWeight: '600',
+    cursor: 'pointer'
+  },
+  btnSmallSecondary: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '4px',
+    padding: '6px 10px',
+    backgroundColor: '#ffffff',
+    color: '#334155',
+    border: '1px solid #cbd5e1',
+    borderRadius: '7px',
+    fontSize: '12px',
     fontWeight: '600',
     cursor: 'pointer'
   },
@@ -291,7 +305,7 @@ const styles = {
     backgroundColor: '#ffffff',
     borderRadius: '12px',
     width: '100%',
-    maxWidth: '540px',
+    maxWidth: '560px',
     padding: '22px',
     boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.15)',
     display: 'flex',
@@ -362,12 +376,28 @@ function getStatusBadgeStyle(status) {
 }
 
 function getSpecValue(order, key) {
-  if (!order) return ''
-  if (order[key]) return order[key]
-  if (order.extra_spec && typeof order.extra_spec === 'object' && order.extra_spec[key]) {
-    return order.extra_spec[key]
+  if (!order) return null
+  if (order[key] !== undefined && order[key] !== null && order[key] !== '') {
+    return order[key]
   }
-  return ''
+  if (order.extra_spec && typeof order.extra_spec === 'object') {
+    const val = order.extra_spec[key]
+    if (val !== undefined && val !== null && val !== '') {
+      return val
+    }
+  }
+  return null
+}
+
+function getSerialList(order) {
+  const raw = getSpecValue(order, 'serial_numbers')
+  if (Array.isArray(raw)) {
+    return raw.map((s) => String(s).trim()).filter(Boolean)
+  }
+  if (typeof raw === 'string' && raw.trim()) {
+    return raw.split(',').map((s) => s.trim()).filter(Boolean)
+  }
+  return []
 }
 
 function createDefaultOrderForm(authorName) {
@@ -378,9 +408,12 @@ function createDefaultOrderForm(authorName) {
     equipment_info: DEFAULT_EQUIPMENT,
     source_ink: 'CHEEF INK',
     target_ink: 'CMS INK',
+    serial_numbers: [''],
     ink_no: '',
     solvent_no: '',
     delivery_date: '',
+    order_sheet_image: '',
+    order_sheet_name: '',
     base_viscosity: DEFAULT_VISCOSITY,
     base_pressure: DEFAULT_PRESSURE,
     target_days: 23,
@@ -393,6 +426,9 @@ function createDefaultOrderForm(authorName) {
 function createDefaultLogForm(order) {
   return {
     log_date: new Date().toISOString().slice(0, 10),
+    setting_date: new Date().toISOString().slice(0, 10),
+    setting_ink: '',
+    diluent: '',
     leak_status: '없음',
     leak_location: '',
     position_status: '정상',
@@ -502,9 +538,57 @@ export default function WorkOrderBoard({ user, isAdmin }) {
       category: nextCategory,
       ...(nextCategory !== '잉크테스트' ? { source_ink: '', target_ink: '' } : {}),
       ...(nextCategory !== '장비출고준비'
-        ? { ink_no: '', solvent_no: '', delivery_date: '' }
+        ? {
+            serial_numbers: [''],
+            ink_no: '',
+            solvent_no: '',
+            delivery_date: '',
+            order_sheet_image: '',
+            order_sheet_name: ''
+          }
         : {})
     }))
+  }
+
+  const handleSerialChange = (index, value) => {
+    setFormOrder((prev) => {
+      const next = [...prev.serial_numbers]
+      next[index] = value
+      return { ...prev, serial_numbers: next }
+    })
+  }
+
+  const handleAddSerialField = () => {
+    setFormOrder((prev) => ({
+      ...prev,
+      serial_numbers: [...prev.serial_numbers, '']
+    }))
+  }
+
+  const handleRemoveSerialField = (index) => {
+    setFormOrder((prev) => {
+      if (prev.serial_numbers.length <= 1) {
+        return { ...prev, serial_numbers: [''] }
+      }
+      return {
+        ...prev,
+        serial_numbers: prev.serial_numbers.filter((_, i) => i !== index)
+      }
+    })
+  }
+
+  const handleOrderSheetFileChange = (e) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    const reader = new FileReader()
+    reader.onload = () => {
+      setFormOrder((prev) => ({
+        ...prev,
+        order_sheet_image: typeof reader.result === 'string' ? reader.result : '',
+        order_sheet_name: file.name
+      }))
+    }
+    reader.readAsDataURL(file)
   }
 
   const handleCreateOrder = async (e) => {
@@ -513,9 +597,14 @@ export default function WorkOrderBoard({ user, isAdmin }) {
     setSubmitting(true)
     setErrorMsg('')
 
+    const cleanedSerials = formOrder.serial_numbers
+      .map((s) => String(s).trim())
+      .filter(Boolean)
     const inkNoVal = formOrder.ink_no.trim() || null
     const solventNoVal = formOrder.solvent_no.trim() || null
     const deliveryDateVal = formOrder.delivery_date || null
+    const orderSheetImageVal = formOrder.order_sheet_image || null
+    const orderSheetNameVal = formOrder.order_sheet_name || null
 
     const basePayload = {
       title: formOrder.title.trim(),
@@ -533,15 +622,28 @@ export default function WorkOrderBoard({ user, isAdmin }) {
       created_by: authorName,
       summary: formOrder.summary.trim() || null,
       extra_spec: {
+        serial_numbers: cleanedSerials,
         ink_no: inkNoVal,
         solvent_no: solventNoVal,
-        delivery_date: deliveryDateVal
+        delivery_date: deliveryDateVal,
+        order_sheet_image: orderSheetImageVal,
+        order_sheet_name: orderSheetNameVal
       }
     }
 
     let { data, error } = await supabase
       .from('work_orders')
-      .insert([{ ...basePayload, ink_no: inkNoVal, solvent_no: solventNoVal, delivery_date: deliveryDateVal }])
+      .insert([
+        {
+          ...basePayload,
+          serial_numbers: cleanedSerials,
+          ink_no: inkNoVal,
+          solvent_no: solventNoVal,
+          delivery_date: deliveryDateVal,
+          order_sheet_image: orderSheetImageVal,
+          order_sheet_name: orderSheetNameVal
+        }
+      ])
       .select()
       .single()
 
@@ -621,8 +723,13 @@ export default function WorkOrderBoard({ user, isAdmin }) {
     setSubmitting(true)
     setErrorMsg('')
 
+    const isPrepOrder = selectedOrder.category === '장비출고준비'
+    const settingDateVal = isPrepOrder ? (formLog.setting_date || null) : null
+    const settingInkVal = isPrepOrder ? (formLog.setting_ink.trim() || null) : null
+    const diluentVal = isPrepOrder ? (formLog.diluent.trim() || null) : null
+
     const nextDayCount = logs.length + 1
-    const payload = {
+    const baseLogPayload = {
       work_order_id: selectedOrder.id,
       day_count: nextDayCount,
       log_date: formLog.log_date,
@@ -638,11 +745,37 @@ export default function WorkOrderBoard({ user, isAdmin }) {
       note: formLog.note.trim() || null
     }
 
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from('work_order_logs')
-      .insert([payload])
+      .insert([
+        {
+          ...baseLogPayload,
+          setting_date: settingDateVal,
+          setting_ink: settingInkVal,
+          diluent: diluentVal
+        }
+      ])
       .select()
       .single()
+
+    if (error && isPrepOrder) {
+      const mergedNote = [
+        settingDateVal ? `Setting 일자: ${settingDateVal}` : '',
+        settingInkVal ? `Setting 잉크: ${settingInkVal}` : '',
+        diluentVal ? `희석제: ${diluentVal}` : '',
+        baseLogPayload.note || ''
+      ]
+        .filter(Boolean)
+        .join('\n')
+
+      const retry = await supabase
+        .from('work_order_logs')
+        .insert([{ ...baseLogPayload, note: mergedNote || null }])
+        .select()
+        .single()
+      data = retry.data
+      error = retry.error
+    }
 
     setSubmitting(false)
     if (error) {
@@ -684,14 +817,18 @@ export default function WorkOrderBoard({ user, isAdmin }) {
   }, [workOrders, statusFilter, searchQuery])
 
   if (selectedOrder) {
+    const isPrepOrder = selectedOrder.category === '장비출고준비'
     const baseVisc = Number(selectedOrder.base_viscosity) || DEFAULT_VISCOSITY
     const basePress = Number(selectedOrder.base_pressure) || DEFAULT_PRESSURE
     const targetDays = Number(selectedOrder.target_days) || 23
     const progressPct = Math.min(100, Math.round((logs.length / targetDays) * 100))
     const inkDisplay = getInkDisplay(selectedOrder)
+    const serialList = getSerialList(selectedOrder)
     const inkNoDisplay = getSpecValue(selectedOrder, 'ink_no')
     const solventNoDisplay = getSpecValue(selectedOrder, 'solvent_no')
     const deliveryDateDisplay = getSpecValue(selectedOrder, 'delivery_date')
+    const orderSheetImage = getSpecValue(selectedOrder, 'order_sheet_image')
+    const orderSheetName = getSpecValue(selectedOrder, 'order_sheet_name')
 
     const leakIssues = logs.filter((l) => l.leak_status !== '없음').length
     const posIssues = logs.filter((l) => l.position_status !== '정상').length
@@ -762,6 +899,27 @@ export default function WorkOrderBoard({ user, isAdmin }) {
                   {selectedOrder.summary}
                 </p>
               )}
+              {serialList.length > 0 && (
+                <div style={{ marginTop: '10px', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: '12px', fontWeight: '600', color: '#475569' }}>출고 장비 S/N:</span>
+                  {serialList.map((sn, idx) => (
+                    <span
+                      key={`${sn}-${idx}`}
+                      style={{
+                        padding: '2px 8px',
+                        borderRadius: '6px',
+                        backgroundColor: '#f1f5f9',
+                        border: '1px solid #cbd5e1',
+                        fontSize: '12px',
+                        fontWeight: '600',
+                        color: '#0f172a'
+                      }}
+                    >
+                      {sn}
+                    </span>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div style={{ fontSize: '12px', color: '#475569', textAlign: 'right', lineHeight: '1.65' }}>
@@ -788,6 +946,29 @@ export default function WorkOrderBoard({ user, isAdmin }) {
               )}
             </div>
           </div>
+
+          {orderSheetImage && (
+            <div style={{ marginTop: '14px', paddingTop: '14px', borderTop: '1px solid #f1f5f9' }}>
+              <div style={{ fontSize: '12px', fontWeight: '600', color: '#334155', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <ImageIcon size={14} color="#2563eb" />
+                등록된 발주서 사진 {orderSheetName ? `(${orderSheetName})` : ''}
+              </div>
+              <a href={orderSheetImage} target="_blank" rel="noreferrer">
+                <img
+                  src={orderSheetImage}
+                  alt="발주서 사진"
+                  style={{
+                    maxHeight: '220px',
+                    maxWidth: '100%',
+                    borderRadius: '8px',
+                    border: '1px solid #cbd5e1',
+                    objectFit: 'contain',
+                    backgroundColor: '#f8fafc'
+                  }}
+                />
+              </a>
+            </div>
+          )}
 
           <div style={styles.kpiGrid}>
             <div style={styles.kpiCard}>
@@ -868,6 +1049,42 @@ export default function WorkOrderBoard({ user, isAdmin }) {
                   style={styles.input}
                 />
               </div>
+
+              {isPrepOrder && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', padding: '12px', backgroundColor: '#f8fafc', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
+                  <div style={styles.formGroup}>
+                    <label style={styles.label}>Setting 일자</label>
+                    <input
+                      type="date"
+                      value={formLog.setting_date}
+                      onChange={(e) => setFormLog({ ...formLog, setting_date: e.target.value })}
+                      style={styles.input}
+                    />
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                    <div style={styles.formGroup}>
+                      <label style={styles.label}>Setting 잉크</label>
+                      <input
+                        type="text"
+                        value={formLog.setting_ink}
+                        onChange={(e) => setFormLog({ ...formLog, setting_ink: e.target.value })}
+                        placeholder="예: CMS INK"
+                        style={styles.input}
+                      />
+                    </div>
+                    <div style={styles.formGroup}>
+                      <label style={styles.label}>희석제</label>
+                      <input
+                        type="text"
+                        value={formLog.diluent}
+                        onChange={(e) => setFormLog({ ...formLog, diluent: e.target.value })}
+                        placeholder="예: 솔벤트/희석제명"
+                        style={styles.input}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
                 <div style={styles.formGroup}>
@@ -1007,6 +1224,9 @@ export default function WorkOrderBoard({ user, isAdmin }) {
                   const pressVal = log.pressure != null ? Number(log.pressure) : null
                   const viscDiff = viscVal != null ? viscVal - baseVisc : null
                   const pressDiff = pressVal != null ? (pressVal - basePress).toFixed(2) : null
+                  const logSettingDate = log.setting_date || null
+                  const logSettingInk = log.setting_ink || null
+                  const logDiluent = log.diluent || null
 
                   return (
                     <div key={log.id} style={{ ...styles.panel, padding: '16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
@@ -1051,6 +1271,29 @@ export default function WorkOrderBoard({ user, isAdmin }) {
                           )}
                         </div>
                       </div>
+
+                      {(logSettingDate || logSettingInk || logDiluent) && (
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px', backgroundColor: '#eff6ff', padding: '8px 12px', borderRadius: '8px', fontSize: '12px', color: '#1e3a8a' }}>
+                          {logSettingDate && (
+                            <div>
+                              <span>Setting 일자: </span>
+                              <strong>{logSettingDate}</strong>
+                            </div>
+                          )}
+                          {logSettingInk && (
+                            <div>
+                              <span>Setting 잉크: </span>
+                              <strong>{logSettingInk}</strong>
+                            </div>
+                          )}
+                          {logDiluent && (
+                            <div>
+                              <span>희석제: </span>
+                              <strong>{logDiluent}</strong>
+                            </div>
+                          )}
+                        </div>
+                      )}
 
                       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '8px', backgroundColor: '#f8fafc', padding: '10px 12px', borderRadius: '8px', fontSize: '12px' }}>
                         <div>
@@ -1216,6 +1459,7 @@ export default function WorkOrderBoard({ user, isAdmin }) {
         <div style={styles.grid3}>
           {filteredOrders.map((order) => {
             const cardDeliveryDate = getSpecValue(order, 'delivery_date')
+            const cardSerials = getSerialList(order)
             return (
               <div
                 key={order.id}
@@ -1247,9 +1491,14 @@ export default function WorkOrderBoard({ user, isAdmin }) {
                   <h2 style={{ margin: '0 0 6px 0', fontSize: '16px', fontWeight: '700', color: '#0f172a' }}>
                     {order.title}
                   </h2>
-                  <div style={{ fontSize: '12px', color: '#64748b', marginBottom: '8px' }}>
+                  <div style={{ fontSize: '12px', color: '#64748b', marginBottom: '6px' }}>
                     {order.company_name || '-'} · {order.equipment_info || '-'}
                   </div>
+                  {cardSerials.length > 0 && (
+                    <div style={{ fontSize: '12px', color: '#334155', marginBottom: '6px' }}>
+                      S/N: <strong>{cardSerials.join(', ')}</strong>
+                    </div>
+                  )}
                   {order.summary && (
                     <p style={{ margin: 0, fontSize: '12px', color: '#475569', lineHeight: '1.5' }}>
                       {order.summary}
@@ -1355,6 +1604,39 @@ export default function WorkOrderBoard({ user, isAdmin }) {
 
             {formOrder.category === '장비출고준비' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', padding: '12px', backgroundColor: '#f8fafc', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
+                <div style={styles.formGroup}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <label style={styles.label}>출고 장비 S/N</label>
+                    <button type="button" onClick={handleAddSerialField} style={styles.btnSmallSecondary}>
+                      <Plus size={13} />
+                      S/N 추가
+                    </button>
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    {formOrder.serial_numbers.map((sn, idx) => (
+                      <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <input
+                          type="text"
+                          value={sn}
+                          onChange={(e) => handleSerialChange(idx, e.target.value)}
+                          placeholder={`출고 장비 S/N #${idx + 1}`}
+                          style={styles.input}
+                        />
+                        {formOrder.serial_numbers.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveSerialField(idx)}
+                            title="S/N 항목 제거"
+                            style={{ ...styles.btnSmallSecondary, padding: '8px' }}
+                          >
+                            <X size={14} />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
                   <div style={styles.formGroup}>
                     <label style={styles.label}>잉크 넘버</label>
@@ -1377,6 +1659,7 @@ export default function WorkOrderBoard({ user, isAdmin }) {
                     />
                   </div>
                 </div>
+
                 <div style={styles.formGroup}>
                   <label style={styles.label}>납품 예정일</label>
                   <input
@@ -1385,6 +1668,31 @@ export default function WorkOrderBoard({ user, isAdmin }) {
                     onChange={(e) => setFormOrder({ ...formOrder, delivery_date: e.target.value })}
                     style={styles.input}
                   />
+                </div>
+
+                <div style={styles.formGroup}>
+                  <label style={styles.label}>발주서 사진 등록</label>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleOrderSheetFileChange}
+                    style={{ fontSize: '12px', color: '#334155' }}
+                  />
+                  {formOrder.order_sheet_image && (
+                    <div style={{ marginTop: '6px' }}>
+                      <img
+                        src={formOrder.order_sheet_image}
+                        alt="발주서 미리보기"
+                        style={{
+                          maxHeight: '140px',
+                          maxWidth: '100%',
+                          borderRadius: '8px',
+                          border: '1px solid #cbd5e1',
+                          objectFit: 'contain'
+                        }}
+                      />
+                    </div>
+                  )}
                 </div>
               </div>
             )}
