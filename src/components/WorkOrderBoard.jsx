@@ -554,6 +554,49 @@ async function uploadOrderSheetToStorage(file) {
   return data?.publicUrl || null
 }
 
+function extractStoragePathFromUrl(fileUrl, bucketName = WORK_ORDER_BUCKET) {
+  if (!fileUrl || typeof fileUrl !== 'string') return null
+  if (!fileUrl.startsWith('http://') && !fileUrl.startsWith('https://')) {
+    return fileUrl.replace(/^\/+/, '')
+  }
+  try {
+    const parsed = new URL(fileUrl)
+    const markers = [
+      `/storage/v1/object/public/${bucketName}/`,
+      `/storage/v1/object/sign/${bucketName}/`,
+      `/storage/v1/object/authenticated/${bucketName}/`,
+      `/${bucketName}/`
+    ]
+    for (const marker of markers) {
+      const idx = parsed.pathname.indexOf(marker)
+      if (idx !== -1) {
+        return decodeURIComponent(parsed.pathname.slice(idx + marker.length))
+      }
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+async function deleteOrderSheetFromStorage(order) {
+  const rawUrl =
+    getSpecValue(order, 'order_sheet_url') || getSpecValue(order, 'order_sheet_image')
+  if (!rawUrl || String(rawUrl).startsWith('data:') || String(rawUrl).startsWith('blob:')) {
+    return
+  }
+  const objectPath = extractStoragePathFromUrl(rawUrl, WORK_ORDER_BUCKET)
+  if (!objectPath) return
+
+  const { error } = await supabase.storage
+    .from(WORK_ORDER_BUCKET)
+    .remove([objectPath])
+
+  if (error) {
+    console.warn('Storage 발주서 파일 삭제 경고:', error)
+  }
+}
+
 export default function WorkOrderBoard({ user, isAdmin }) {
   const authorName = user?.name || user?.full_name || user?.username || '배진철'
 
@@ -845,12 +888,14 @@ export default function WorkOrderBoard({ user, isAdmin }) {
     if (!order || deletingId) return
 
     const confirmed = window.confirm(
-      `"${order.title}" 프로젝트를 DB에서 완전히 삭제하시겠습니까?\n연결된 진행 보고 이력도 함께 삭제되며 되돌릴 수 없습니다.`
+      `"${order.title}" 프로젝트를 DB에서 완전히 삭제하시겠습니까?\n연결된 진행 보고 이력과 첨부 발주서 파일도 함께 삭제되며 되돌릴 수 없습니다.`
     )
     if (!confirmed) return
 
     setDeletingId(order.id)
     setErrorMsg('')
+
+    await deleteOrderSheetFromStorage(order)
 
     const { error } = await supabase
       .from('work_orders')
