@@ -3,6 +3,7 @@ import { supabase } from '../supabaseClient'
 import { Bell, PackageCheck, ClipboardList } from 'lucide-react'
 
 const ACK_CONTROLLER_USER = '이현희'
+const POLL_INTERVAL_MS = 5000
 
 export default function Header({
   user,
@@ -27,13 +28,13 @@ export default function Header({
 
   const refreshWorkOrderAlerts = useCallback(async () => {
     try {
-      const { count, error } = await supabase
+      const { data, error } = await supabase
         .from('work_orders')
-        .select('id', { count: 'exact', head: true })
+        .select('id, status')
         .eq('status', '미확인')
 
       if (!error) {
-        setWorkOrderCount(count || 0)
+        setWorkOrderCount(Array.isArray(data) ? data.length : 0)
       }
     } catch (err) {
       console.error('업무지시서 알림 집계 실패:', err)
@@ -103,9 +104,13 @@ export default function Header({
     }
   }, [])
 
-  useEffect(() => {
+  const syncAllAlerts = useCallback(() => {
     refreshDeliveryAlert()
     refreshWorkOrderAlerts()
+  }, [refreshDeliveryAlert, refreshWorkOrderAlerts])
+
+  useEffect(() => {
+    syncAllAlerts()
 
     const channel = supabase
       .channel('header-all-alerts-realtime')
@@ -115,10 +120,32 @@ export default function Header({
       .on('postgres_changes', { event: '*', schema: 'public', table: 'work_orders' }, refreshWorkOrderAlerts)
       .subscribe()
 
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        syncAllAlerts()
+      }
+    }, POLL_INTERVAL_MS)
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        syncAllAlerts()
+      }
+    }
+
+    const handleWindowFocus = () => {
+      syncAllAlerts()
+    }
+
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    window.addEventListener('focus', handleWindowFocus)
+
     return () => {
+      window.clearInterval(intervalId)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+      window.removeEventListener('focus', handleWindowFocus)
       supabase.removeChannel(channel)
     }
-  }, [refreshDeliveryAlert, refreshWorkOrderAlerts])
+  }, [syncAllAlerts, refreshDeliveryAlert, refreshWorkOrderAlerts])
 
   const handleDeliveryBannerClick = async () => {
     const currentName = (user?.name || user?.username || '').trim()
@@ -146,6 +173,7 @@ export default function Header({
   }
 
   const handleWorkOrderBannerClick = () => {
+    refreshWorkOrderAlerts()
     if (typeof onNavigateWorkOrders === 'function') {
       onNavigateWorkOrders(null)
     } else {

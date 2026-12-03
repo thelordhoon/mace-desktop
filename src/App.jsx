@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useCallback } from 'react'
 import { supabase } from './supabaseClient'
 import Header from './components/header'
 import Sidebar from './components/Sidebar'
@@ -14,6 +14,8 @@ import PurchaseRequest from './components/PurchaseRequest'
 import MobileCompanyView from './components/mobile/MobileCompanyView'
 import InventoryLedgerTab from './components/parts/InventoryLedgerTab'
 import WorkOrderBoard from './components/WorkOrderBoard'
+
+const POLL_INTERVAL_MS = 5000
 
 export default function App() {
   const [user, setUser] = useState(null)
@@ -35,16 +37,55 @@ export default function App() {
     return () => window.removeEventListener('resize', handleResize)
   }, [])
 
-  useEffect(() => {
-    checkUserSession()
-    fetchParts()
-    fetchPurchaseAlerts()
-    fetchUnreadWorkOrderCount()
-    fetchCompanies()
-    fetchAllServiceHistories()
+  const fetchParts = useCallback(async () => {
+    const { data } = await supabase.from('parts').select('*').order('created_at', { ascending: false })
+    setPartsList(data || [])
   }, [])
 
-  const checkUserSession = async () => {
+  const fetchCompanies = useCallback(async () => {
+    const { data } = await supabase.from('companies').select('*').order('created_at', { ascending: false })
+    setCompanies(data || [])
+  }, [])
+
+  const fetchAllServiceHistories = useCallback(async () => {
+    const { data } = await supabase.from('service_history').select('*').order('created_at', { ascending: false })
+    setAllHistories(data || [])
+  }, [])
+
+  const fetchPurchaseAlerts = useCallback(async () => {
+    try {
+      const { data: reqData } = await supabase.from('purchase_requests').select('*').order('created_at', { ascending: false }).limit(5)
+      if (!reqData || reqData.length === 0) { setPurchaseAlerts([]); return; }
+      const reqIds = reqData.map(r => r.id)
+      const { data: itemData } = await supabase.from('purchase_request_items').select('*').in('request_id', reqIds)
+      const combined = reqData.map(req => ({
+        ...req,
+        items: (itemData || []).filter(item => item.request_id === req.id)
+      }))
+      setPurchaseAlerts(combined)
+    } catch (err) {
+      console.error('헤더 알림 조회 오류:', err)
+    }
+  }, [])
+
+  const fetchUnreadWorkOrderCount = useCallback(async () => {
+    try {
+      const { data, error } = await supabase
+        .from('work_orders')
+        .select('id, status')
+        .eq('status', '미확인')
+
+      if (error) {
+        console.error('미확인 업무지시서 수 조회 오류:', error)
+        return
+      }
+      setUnreadWorkOrderCount(Array.isArray(data) ? data.length : 0)
+    } catch (err) {
+      console.error('미확인 업무지시서 수 조회 예외:', err)
+    }
+  }, [])
+
+  const checkUserSession = useCallback(async () => {
     const savedUser = localStorage.getItem('mace_desk_user')
     if (savedUser) {
       let parsedUser = JSON.parse(savedUser)
@@ -65,55 +106,46 @@ export default function App() {
       }
       setUser(parsedUser)
     }
-  }
+  }, [])
 
-  const fetchParts = async () => {
-    const { data } = await supabase.from('parts').select('*').order('created_at', { ascending: false })
-    setPartsList(data || [])
-  }
+  useEffect(() => {
+    checkUserSession()
+    fetchParts()
+    fetchPurchaseAlerts()
+    fetchUnreadWorkOrderCount()
+    fetchCompanies()
+    fetchAllServiceHistories()
 
-  const fetchCompanies = async () => {
-    const { data } = await supabase.from('companies').select('*').order('created_at', { ascending: false })
-    setCompanies(data || [])
-  }
-
-  const fetchAllServiceHistories = async () => {
-    const { data } = await supabase.from('service_history').select('*').order('created_at', { ascending: false })
-    setAllHistories(data || [])
-  }
-
-  const fetchPurchaseAlerts = async () => {
-    try {
-      const { data: reqData } = await supabase.from('purchase_requests').select('*').order('created_at', { ascending: false }).limit(5)
-      if (!reqData || reqData.length === 0) { setPurchaseAlerts([]); return; }
-      const reqIds = reqData.map(r => r.id)
-      const { data: itemData } = await supabase.from('purchase_request_items').select('*').in('request_id', reqIds)
-      const combined = reqData.map(req => ({
-        ...req,
-        items: (itemData || []).filter(item => item.request_id === req.id)
-      }))
-      setPurchaseAlerts(combined)
-    } catch (err) {
-      console.error('헤더 알림 조회 오류:', err)
-    }
-  }
-
-  const fetchUnreadWorkOrderCount = async () => {
-    try {
-      const { count, error } = await supabase
-        .from('work_orders')
-        .select('id', { count: 'exact', head: true })
-        .eq('status', '미확인')
-
-      if (error) {
-        console.error('미확인 업무지시서 수 조회 오류:', error)
-        return
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        fetchUnreadWorkOrderCount()
+        fetchPurchaseAlerts()
       }
-      setUnreadWorkOrderCount(count || 0)
-    } catch (err) {
-      console.error('미확인 업무지시서 수 조회 예외:', err)
+    }, POLL_INTERVAL_MS)
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        fetchUnreadWorkOrderCount()
+        fetchPurchaseAlerts()
+      }
     }
-  }
+
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus)
+    window.addEventListener('focus', handleVisibilityOrFocus)
+
+    return () => {
+      window.clearInterval(intervalId)
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus)
+      window.removeEventListener('focus', handleVisibilityOrFocus)
+    }
+  }, [
+    checkUserSession,
+    fetchParts,
+    fetchPurchaseAlerts,
+    fetchUnreadWorkOrderCount,
+    fetchCompanies,
+    fetchAllServiceHistories
+  ])
 
   const handleLoginSuccess = async (loggedInUser) => {
     let finalUser = loggedInUser
@@ -144,6 +176,7 @@ export default function App() {
   const handleNavigateWorkOrders = (order) => {
     setInitialWorkOrderId(order?.id || null)
     setCurrentMenu('work_orders')
+    fetchUnreadWorkOrderCount()
   }
 
   if (!user) {
