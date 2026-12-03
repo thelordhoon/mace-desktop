@@ -20,9 +20,11 @@ export default function App() {
   const [currentMenu, setCurrentMenu] = useState('calendar')
   const [partsList, setPartsList] = useState([])
   const [purchaseAlerts, setPurchaseAlerts] = useState([])
-  
+  const [unreadWorkOrderCount, setUnreadWorkOrderCount] = useState(0)
+  const [initialWorkOrderId, setInitialWorkOrderId] = useState(null)
+
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768)
-  const [mobileSubView, setMobileSubView] = useState('calendar') 
+  const [mobileSubView, setMobileSubView] = useState('calendar')
   const [initialCompanySearch, setInitialCompanySearch] = useState('')
   const [companies, setCompanies] = useState([])
   const [allHistories, setAllHistories] = useState([])
@@ -37,6 +39,7 @@ export default function App() {
     checkUserSession()
     fetchParts()
     fetchPurchaseAlerts()
+    fetchUnreadWorkOrderCount()
     fetchCompanies()
     fetchAllServiceHistories()
   }, [])
@@ -50,7 +53,7 @@ export default function App() {
           let query = supabase.from('profiles').select('*')
           if (parsedUser.id) query = query.eq('id', parsedUser.id)
           else query = query.eq('username', parsedUser.username)
-          
+
           const { data: profileData } = await query.single()
           if (profileData) {
             parsedUser = { ...parsedUser, ...profileData }
@@ -95,6 +98,23 @@ export default function App() {
     }
   }
 
+  const fetchUnreadWorkOrderCount = async () => {
+    try {
+      const { count, error } = await supabase
+        .from('work_orders')
+        .select('id', { count: 'exact', head: true })
+        .eq('status', '미확인')
+
+      if (error) {
+        console.error('미확인 업무지시서 수 조회 오류:', error)
+        return
+      }
+      setUnreadWorkOrderCount(count || 0)
+    } catch (err) {
+      console.error('미확인 업무지시서 수 조회 예외:', err)
+    }
+  }
+
   const handleLoginSuccess = async (loggedInUser) => {
     let finalUser = loggedInUser
     try {
@@ -113,11 +133,17 @@ export default function App() {
     setUser(finalUser)
     localStorage.setItem('mace_desk_user', JSON.stringify(finalUser))
     fetchPurchaseAlerts()
+    fetchUnreadWorkOrderCount()
   }
 
   const handleLogout = () => {
     localStorage.removeItem('mace_desk_user')
     setUser(null)
+  }
+
+  const handleNavigateWorkOrders = (order) => {
+    setInitialWorkOrderId(order?.id || null)
+    setCurrentMenu('work_orders')
   }
 
   if (!user) {
@@ -130,22 +156,25 @@ export default function App() {
   if (isMobile) {
     return (
       <div style={{ maxWidth: '440px', width: '100%', margin: '0 auto', minHeight: '100vh', backgroundColor: '#F1F5F9', display: 'flex', flexDirection: 'column', boxSizing: 'border-box', overflowX: 'hidden' }}>
-        <Header 
-          user={user} 
-          onLogout={handleLogout} 
+        <Header
+          user={user}
+          onLogout={handleLogout}
           purchaseAlerts={purchaseAlerts}
+          unreadWorkOrderCount={unreadWorkOrderCount}
           onNavigatePurchase={() => setCurrentMenu('purchase_request')}
+          onNavigateDeliveryHistory={() => setCurrentMenu('delivery_history')}
+          onNavigateWorkOrders={handleNavigateWorkOrders}
           isMobileView={true}
         />
-        
+
         <div style={{ display: 'flex', backgroundColor: '#fff', borderBottom: '1px solid #E2E8F0', padding: '8px 12px', gap: '8px' }}>
-          <button 
+          <button
             onClick={() => { setInitialCompanySearch(''); setMobileSubView('calendar'); }}
             style={{ flex: 1, padding: '8px', borderRadius: '8px', border: 'none', backgroundColor: mobileSubView === 'calendar' ? '#2563EB' : '#F1F5F9', color: mobileSubView === 'calendar' ? '#fff' : '#475569', fontWeight: '700', fontSize: '13px', cursor: 'pointer' }}
           >
             📅 출장 캘린더
           </button>
-          <button 
+          <button
             onClick={() => setMobileSubView('companies')}
             style={{ flex: 1, padding: '8px', borderRadius: '8px', border: 'none', backgroundColor: mobileSubView === 'companies' ? '#2563EB' : '#F1F5F9', color: mobileSubView === 'companies' ? '#fff' : '#475569', fontWeight: '700', fontSize: '13px', cursor: 'pointer' }}
           >
@@ -155,9 +184,9 @@ export default function App() {
 
         <div style={{ flex: 1, padding: '12px', boxSizing: 'border-box' }}>
           {mobileSubView === 'calendar' ? (
-            <EngineerCalendar 
-              user={user} 
-              isMobileView={true} 
+            <EngineerCalendar
+              user={user}
+              isMobileView={true}
               companies={companies}
               onNavigateToCompany={(companyName) => {
                 setInitialCompanySearch(companyName)
@@ -165,7 +194,7 @@ export default function App() {
               }}
             />
           ) : (
-            <MobileCompanyView 
+            <MobileCompanyView
               user={user}
               companies={companies}
               allHistories={allHistories}
@@ -189,23 +218,33 @@ export default function App() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', backgroundColor: '#F1F5F9', fontFamily: '-apple-system, sans-serif', overflow: 'hidden' }}>
-      <Header 
-        user={user} 
-        onLogout={handleLogout} 
-        purchaseAlerts={purchaseAlerts} 
+      <Header
+        user={user}
+        onLogout={handleLogout}
+        purchaseAlerts={purchaseAlerts}
+        unreadWorkOrderCount={unreadWorkOrderCount}
         onNavigatePurchase={() => setCurrentMenu('purchase_request')}
         onNavigateDeliveryHistory={() => setCurrentMenu('delivery_history')}
+        onNavigateWorkOrders={handleNavigateWorkOrders}
       />
       <div style={{ display: 'flex', flex: 1, overflow: 'hidden' }}>
-        <Sidebar 
-          currentMenu={currentMenu} 
-          setCurrentMenu={setCurrentMenu} 
-          isAdmin={isAdmin} 
-          userRole={userRole} 
+        <Sidebar
+          currentMenu={currentMenu}
+          setCurrentMenu={setCurrentMenu}
+          isAdmin={isAdmin}
+          userRole={userRole}
         />
         <main style={{ flex: 1, padding: '24px', overflowY: 'auto', boxSizing: 'border-box' }}>
           {currentMenu === 'calendar' && <EngineerCalendar user={user} isMobileView={false} />}
-          {currentMenu === 'work_orders' && <WorkOrderBoard user={user} isAdmin={isAdmin} />}
+          {currentMenu === 'work_orders' && (
+            <WorkOrderBoard
+              user={user}
+              isAdmin={isAdmin}
+              initialSelectedOrderId={initialWorkOrderId}
+              onClearInitialOrderId={() => setInitialWorkOrderId(null)}
+              onWorkOrdersChanged={fetchUnreadWorkOrderCount}
+            />
+          )}
           {currentMenu === 'companies' && <CompanyManagement partsList={partsList} user={user} />}
           {currentMenu === 'parts' && <PartManagement user={user} />}
           {currentMenu === 'estimate' && <EstimateForm user={user} />}

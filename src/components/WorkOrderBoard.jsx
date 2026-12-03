@@ -32,6 +32,7 @@ const DEFAULT_INK_NO = '70000-00000'
 const DEFAULT_SOLVENT_NO = '77001-00000'
 const ORDER_SHEET_ACCEPT = 'image/*,application/pdf,.pdf'
 const WORK_ORDER_BUCKET = 'work-orders'
+const STATUS_FILTER_OPTIONS = ['전체', '미확인', '진행중', '완료']
 
 const styles = {
   page: {
@@ -126,6 +127,19 @@ const styles = {
     fontWeight: '600',
     cursor: 'pointer'
   },
+  btnAcknowledge: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '5px',
+    padding: '7px 14px',
+    backgroundColor: '#ea580c',
+    color: '#ffffff',
+    border: '1px solid #c2410c',
+    borderRadius: '8px',
+    fontSize: '12px',
+    fontWeight: '700',
+    cursor: 'pointer'
+  },
   thumbBtn: {
     display: 'inline-flex',
     alignItems: 'center',
@@ -183,32 +197,6 @@ const styles = {
     display: 'grid',
     gridTemplateColumns: 'repeat(auto-fill, minmax(340px, 1fr))',
     gap: '16px'
-  },
-  card: {
-    position: 'relative',
-    backgroundColor: '#ffffff',
-    border: '1px solid #e2e8f0',
-    borderRadius: '12px',
-    padding: '18px',
-    display: 'flex',
-    flexDirection: 'column',
-    justifyContent: 'space-between',
-    gap: '14px',
-    cursor: 'pointer',
-    boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)'
-  },
-  cardManage: {
-    position: 'relative',
-    backgroundColor: '#ffffff',
-    border: '1px solid #fca5a5',
-    borderRadius: '12px',
-    padding: '18px',
-    display: 'flex',
-    flexDirection: 'column',
-    justifyContent: 'space-between',
-    gap: '14px',
-    cursor: 'pointer',
-    boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)'
   },
   deleteBadgeBtn: {
     width: '26px',
@@ -376,6 +364,30 @@ const styles = {
   }
 }
 
+const SECTION_META = [
+  {
+    key: '미확인',
+    label: '미확인 프로젝트',
+    accentColor: '#c2410c',
+    badgeBg: '#ffedd5',
+    lineColor: '#fdba74'
+  },
+  {
+    key: '진행중',
+    label: '진행중 프로젝트',
+    accentColor: '#1d4ed8',
+    badgeBg: '#eff6ff',
+    lineColor: '#bfdbfe'
+  },
+  {
+    key: '완료',
+    label: '완료 프로젝트',
+    accentColor: '#15803d',
+    badgeBg: '#dcfce7',
+    lineColor: '#86efac'
+  }
+]
+
 function isPdfFile(fileName = '', fileUrl = '') {
   const lowerName = String(fileName || '').toLowerCase()
   const lowerUrl = String(fileUrl || '').toLowerCase()
@@ -387,7 +399,26 @@ function isPdfFile(fileName = '', fileUrl = '') {
 }
 
 function normalizeStatus(status) {
-  return status === '완료' ? '완료' : '진행중'
+  if (status === '완료') return '완료'
+  if (status === '미확인') return '미확인'
+  return '진행중'
+}
+
+function formatAckTime(isoString) {
+  if (!isoString) return ''
+  try {
+    const d = new Date(isoString)
+    if (Number.isNaN(d.getTime())) {
+      return String(isoString).slice(5, 16).replace('T', ' ')
+    }
+    const mm = String(d.getMonth() + 1).padStart(2, '0')
+    const dd = String(d.getDate()).padStart(2, '0')
+    const hh = String(d.getHours()).padStart(2, '0')
+    const mi = String(d.getMinutes()).padStart(2, '0')
+    return `${mm}-${dd} ${hh}:${mi}`
+  } catch {
+    return ''
+  }
 }
 
 function getStatusBadgeStyle(status) {
@@ -396,10 +427,21 @@ function getStatusBadgeStyle(status) {
       padding: '3px 10px',
       borderRadius: '999px',
       fontSize: '12px',
-      fontWeight: '600',
+      fontWeight: '700',
       backgroundColor: '#dcfce7',
-      color: '#166534',
-      border: '1px solid #bbf7d0'
+      color: '#15803d',
+      border: '1px solid #86efac'
+    }
+  }
+  if (status === '미확인') {
+    return {
+      padding: '3px 10px',
+      borderRadius: '999px',
+      fontSize: '12px',
+      fontWeight: '700',
+      backgroundColor: '#ffedd5',
+      color: '#c2410c',
+      border: '1px solid #fdba74'
     }
   }
   return {
@@ -410,6 +452,57 @@ function getStatusBadgeStyle(status) {
     backgroundColor: '#eff6ff',
     color: '#1d4ed8',
     border: '1px solid #bfdbfe'
+  }
+}
+
+function getCardStyle(status, manageMode) {
+  const base = {
+    position: 'relative',
+    borderRadius: '12px',
+    padding: '18px',
+    display: 'flex',
+    flexDirection: 'column',
+    justifyContent: 'space-between',
+    gap: '14px',
+    cursor: 'pointer',
+    transition: 'background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease'
+  }
+
+  if (manageMode) {
+    return {
+      ...base,
+      backgroundColor: status === '완료' ? '#f0fdf4' : '#ffffff',
+      border: '1px solid #fca5a5',
+      boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)'
+    }
+  }
+
+  if (status === '완료') {
+    return {
+      ...base,
+      backgroundColor: '#f0fdf4',
+      border: '1px solid #86efac',
+      borderLeft: '4px solid #16a34a',
+      boxShadow: '0 1px 2px rgba(21, 128, 61, 0.06)'
+    }
+  }
+
+  if (status === '미확인') {
+    return {
+      ...base,
+      backgroundColor: '#fff7ed',
+      border: '1px solid #fdba74',
+      borderLeft: '4px solid #ea580c',
+      boxShadow: '0 1px 3px rgba(234, 88, 12, 0.08)'
+    }
+  }
+
+  return {
+    ...base,
+    backgroundColor: '#ffffff',
+    border: '1px solid #e2e8f0',
+    borderLeft: '4px solid #3b82f6',
+    boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)'
   }
 }
 
@@ -444,7 +537,7 @@ function getSerialList(order) {
   return splitSerialValues(getSpecValue(order, 'serial_no'))
 }
 
-function createDefaultOrderForm(authorName) {
+function createDefaultOrderForm() {
   return {
     title: '',
     category: '잉크테스트',
@@ -469,7 +562,6 @@ function createDefaultOrderForm(authorName) {
     work_date: new Date().toISOString().slice(0, 10),
     is_same_day: true,
     start_date: new Date().toISOString().slice(0, 10),
-    assigned_to: authorName,
     summary: ''
   }
 }
@@ -601,8 +693,13 @@ async function deleteOrderSheetFromStorage(order) {
   }
 }
 
-export default function WorkOrderBoard({ user, isAdmin }) {
-  const authorName = user?.name || user?.full_name || user?.username || '배진철'
+export default function WorkOrderBoard({
+  user,
+  isAdmin,
+  initialSelectedOrderId = null,
+  onClearInitialOrderId
+}) {
+  const authorName = user?.author || user?.full_name || user?.name || user?.username || '배진철'
 
   const [workOrders, setWorkOrders] = useState([])
   const [selectedId, setSelectedId] = useState(null)
@@ -622,7 +719,7 @@ export default function WorkOrderBoard({ user, isAdmin }) {
   const [activeTab, setActiveTab] = useState('feed')
   const [showCreateModal, setShowCreateModal] = useState(false)
 
-  const [formOrder, setFormOrder] = useState(() => createDefaultOrderForm(authorName))
+  const [formOrder, setFormOrder] = useState(() => createDefaultOrderForm())
   const [formLog, setFormLog] = useState(() => createDefaultLogForm(null))
   const [prepForms, setPrepForms] = useState({})
 
@@ -631,9 +728,26 @@ export default function WorkOrderBoard({ user, isAdmin }) {
     [workOrders, selectedId]
   )
 
+  const unreadCount = useMemo(
+    () => workOrders.filter((w) => normalizeStatus(w.status) === '미확인').length,
+    [workOrders]
+  )
+
   useEffect(() => {
     fetchWorkOrders()
   }, [])
+
+  useEffect(() => {
+    if (initialSelectedOrderId && workOrders.length > 0) {
+      const exists = workOrders.some((w) => w.id === initialSelectedOrderId)
+      if (exists) {
+        setSelectedId(initialSelectedOrderId)
+      }
+      if (typeof onClearInitialOrderId === 'function') {
+        onClearInitialOrderId()
+      }
+    }
+  }, [initialSelectedOrderId, workOrders, onClearInitialOrderId])
 
   useEffect(() => {
     if (selectedId) {
@@ -688,9 +802,64 @@ export default function WorkOrderBoard({ user, isAdmin }) {
     setLoadingLogs(false)
   }
 
+  // 확인 처리 공용 함수: 확인한 사람이 담당자(assigned_to)가 되고 '미확인' -> '진행중' 전환
+  const acknowledgeWorkOrder = async (order, ackBy = authorName) => {
+    if (!order) return
+    const currentStatus = normalizeStatus(order.status)
+    const acknowledgedAt = new Date().toISOString()
+    const currentExtra =
+      order.extra_spec && typeof order.extra_spec === 'object'
+        ? order.extra_spec
+        : {}
+
+    const nextAssignee = (order.assigned_to || '').trim() || ackBy
+    const nextExtraSpec = {
+      ...currentExtra,
+      acknowledged_by: currentExtra.acknowledged_by || ackBy,
+      acknowledged_at: currentExtra.acknowledged_at || acknowledgedAt
+    }
+
+    const nextStatus = currentStatus === '미확인' ? '진행중' : currentStatus
+
+    setWorkOrders((prev) =>
+      prev.map((w) =>
+        w.id === order.id
+          ? {
+              ...w,
+              status: nextStatus,
+              assigned_to: nextAssignee,
+              extra_spec: nextExtraSpec
+            }
+          : w
+      )
+    )
+
+    const { error } = await supabase
+      .from('work_orders')
+      .update({
+        status: nextStatus,
+        assigned_to: nextAssignee,
+        extra_spec: nextExtraSpec
+      })
+      .eq('id', order.id)
+
+    if (error) {
+      console.error('확인 상태 저장 실패:', error)
+      setErrorMsg('업무지시서 확인 상태 저장 중 오류가 발생했습니다.')
+      setWorkOrders((prev) =>
+        prev.map((w) => (w.id === order.id ? order : w))
+      )
+    }
+  }
+
+  const handleSelectOrder = (order) => {
+    if (!order) return
+    setSelectedId(order.id)
+  }
+
   const handleOpenCreateModal = () => {
     setManageMode(false)
-    setFormOrder(createDefaultOrderForm(authorName))
+    setFormOrder(createDefaultOrderForm())
     setShowCreateModal(true)
   }
 
@@ -853,7 +1022,7 @@ export default function WorkOrderBoard({ user, isAdmin }) {
     const payload = {
       title: formOrder.title.trim(),
       category: cat,
-      status: '진행중',
+      status: '미확인',
       company_name: formOrder.company_name.trim() || null,
       equipment_info: cat === '기타' ? null : (formOrder.equipment_info || DEFAULT_EQUIPMENT),
       source_ink: cat === '잉크테스트' ? (formOrder.source_ink.trim() || null) : null,
@@ -862,7 +1031,7 @@ export default function WorkOrderBoard({ user, isAdmin }) {
       base_pressure: cat === '잉크테스트' ? (Number(formOrder.base_pressure) || DEFAULT_PRESSURE) : DEFAULT_PRESSURE,
       target_days: targetDaysVal,
       start_date: workDateVal || formOrder.start_date,
-      assigned_to: formOrder.assigned_to.trim() || authorName,
+      assigned_to: null,
       created_by: authorName,
       summary: formOrder.summary.trim() || null,
       extra_spec: extraSpec
@@ -883,7 +1052,7 @@ export default function WorkOrderBoard({ user, isAdmin }) {
 
     setWorkOrders((prev) => [data, ...prev])
     setShowCreateModal(false)
-    setFormOrder(createDefaultOrderForm(authorName))
+    setFormOrder(createDefaultOrderForm())
     setSelectedId(data.id)
   }
 
@@ -921,9 +1090,36 @@ export default function WorkOrderBoard({ user, isAdmin }) {
 
   const handleStatusChange = async (newStatus) => {
     if (!selectedOrder) return
+    const currentExtra =
+      selectedOrder.extra_spec && typeof selectedOrder.extra_spec === 'object'
+        ? selectedOrder.extra_spec
+        : {}
+
+    const shouldAssign =
+      newStatus === '진행중' &&
+      normalizeStatus(selectedOrder.status) === '미확인' &&
+      !(selectedOrder.assigned_to || '').trim()
+
+    const nextAssignee = shouldAssign
+      ? authorName
+      : (selectedOrder.assigned_to || null)
+
+    const nextExtraSpec =
+      newStatus === '진행중' && !currentExtra.acknowledged_by
+        ? {
+            ...currentExtra,
+            acknowledged_by: authorName,
+            acknowledged_at: new Date().toISOString()
+          }
+        : currentExtra
+
     const { error } = await supabase
       .from('work_orders')
-      .update({ status: newStatus })
+      .update({
+        status: newStatus,
+        assigned_to: nextAssignee,
+        extra_spec: nextExtraSpec
+      })
       .eq('id', selectedOrder.id)
 
     if (error) {
@@ -932,7 +1128,16 @@ export default function WorkOrderBoard({ user, isAdmin }) {
       return
     }
     setWorkOrders((prev) =>
-      prev.map((w) => (w.id === selectedOrder.id ? { ...w, status: newStatus } : w))
+      prev.map((w) =>
+        w.id === selectedOrder.id
+          ? {
+              ...w,
+              status: newStatus,
+              assigned_to: nextAssignee,
+              extra_spec: nextExtraSpec
+            }
+          : w
+      )
     )
   }
 
@@ -968,6 +1173,7 @@ export default function WorkOrderBoard({ user, isAdmin }) {
     const serials = Object.keys(updatedReports)
     const allCompleted = serials.length > 0 && serials.every((key) => updatedReports[key]?.completed)
     const nextStatus = allCompleted ? '완료' : '진행중'
+    const nextAssignee = (selectedOrder.assigned_to || '').trim() || authorName
 
     const currentExtra =
       selectedOrder.extra_spec && typeof selectedOrder.extra_spec === 'object'
@@ -976,13 +1182,20 @@ export default function WorkOrderBoard({ user, isAdmin }) {
 
     const nextExtraSpec = {
       ...currentExtra,
-      prep_reports: updatedReports
+      prep_reports: updatedReports,
+      ...(currentExtra.acknowledged_by
+        ? {}
+        : {
+            acknowledged_by: authorName,
+            acknowledged_at: new Date().toISOString()
+          })
     }
 
     const { error } = await supabase
       .from('work_orders')
       .update({
         extra_spec: nextExtraSpec,
+        assigned_to: nextAssignee,
         status: nextStatus
       })
       .eq('id', selectedOrder.id)
@@ -998,7 +1211,12 @@ export default function WorkOrderBoard({ user, isAdmin }) {
     setWorkOrders((prev) =>
       prev.map((w) =>
         w.id === selectedOrder.id
-          ? { ...w, extra_spec: nextExtraSpec, status: nextStatus }
+          ? {
+              ...w,
+              extra_spec: nextExtraSpec,
+              assigned_to: nextAssignee,
+              status: nextStatus
+            }
           : w
       )
     )
@@ -1041,6 +1259,10 @@ export default function WorkOrderBoard({ user, isAdmin }) {
       return
     }
 
+    if (normalizeStatus(selectedOrder.status) === '미확인') {
+      await acknowledgeWorkOrder(selectedOrder, authorName)
+    }
+
     setLogs((prev) => [data, ...prev])
     setFormLog(createDefaultLogForm(selectedOrder))
   }
@@ -1062,7 +1284,8 @@ export default function WorkOrderBoard({ user, isAdmin }) {
   const filteredOrders = useMemo(() => {
     return workOrders.filter((w) => {
       const normalized = normalizeStatus(w.status)
-      const matchStatus = statusFilter === '전체' || normalized === statusFilter
+      const matchStatus = statusFilter === '전체' ? true : normalized === statusFilter
+
       const q = searchQuery.trim().toLowerCase()
       const serialsText = getSerialList(w).join(' ').toLowerCase()
       const matchQuery =
@@ -1072,10 +1295,23 @@ export default function WorkOrderBoard({ user, isAdmin }) {
         (w.company_name || '').toLowerCase().includes(q) ||
         (w.equipment_info || '').toLowerCase().includes(q) ||
         (w.assigned_to || '').toLowerCase().includes(q) ||
+        (w.created_by || '').toLowerCase().includes(q) ||
         serialsText.includes(q)
       return matchStatus && matchQuery
     })
   }, [workOrders, statusFilter, searchQuery])
+
+  const groupedOrders = useMemo(() => {
+    const groups = {
+      미확인: [],
+      진행중: [],
+      완료: []
+    }
+    for (const order of filteredOrders) {
+      groups[normalizeStatus(order.status)].push(order)
+    }
+    return groups
+  }, [filteredOrders])
 
   const renderOrderSheetButton = (fileSrc, fileName, fallbackLabel = '발주서 보기') => {
     if (!fileSrc) return null
@@ -1114,6 +1350,85 @@ export default function WorkOrderBoard({ user, isAdmin }) {
     )
   }
 
+  const renderOrderCard = (order) => {
+    const normalized = normalizeStatus(order.status)
+    const cardDeliveryDate = getSpecValue(order, 'delivery_date')
+    const cardSerials = getSerialList(order)
+    const ackBy = getSpecValue(order, 'acknowledged_by')
+    const ackAt = getSpecValue(order, 'acknowledged_at')
+
+    return (
+      <div
+        key={order.id}
+        onClick={() => {
+          if (!manageMode) handleSelectOrder(order)
+        }}
+        style={getCardStyle(normalized, manageMode)}
+      >
+        <div>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '10px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+              <span style={getStatusBadgeStyle(normalized)}>{normalized}</span>
+              <span style={{ fontSize: '11px', fontWeight: '600', color: '#64748b', backgroundColor: '#ffffff', border: '1px solid #e2e8f0', padding: '2px 7px', borderRadius: '6px' }}>
+                {order.category || '기타'}
+              </span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <span style={{ fontSize: '12px', color: '#94a3b8' }}>
+                {cardDeliveryDate ? `납품예정 ${cardDeliveryDate}` : order.start_date}
+              </span>
+              {manageMode && (
+                <button
+                  type="button"
+                  disabled={deletingId === order.id}
+                  onClick={(e) => handleDeleteOrder(e, order)}
+                  title="프로젝트 완전 삭제"
+                  style={styles.deleteBadgeBtn}
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+          </div>
+          <h2 style={{ margin: '0 0 6px 0', fontSize: '16px', fontWeight: '700', color: '#0f172a' }}>
+            {order.title}
+          </h2>
+          <div style={{ fontSize: '12px', color: '#64748b', marginBottom: '6px' }}>
+            {order.company_name || '-'}
+            {order.equipment_info ? ` · ${order.equipment_info}` : ''}
+          </div>
+          {cardSerials.length > 0 && (
+            <div style={{ fontSize: '12px', color: '#334155', marginBottom: '6px' }}>
+              S/N: <strong>{cardSerials.join(', ')}</strong>
+            </div>
+          )}
+          {order.summary && (
+            <p style={{ margin: 0, fontSize: '12px', color: '#475569', lineHeight: '1.5' }}>
+              {order.summary}
+            </p>
+          )}
+        </div>
+
+        <div style={{ paddingTop: '12px', borderTop: '1px solid rgba(148, 163, 184, 0.25)', display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '12px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+            <span style={{ color: '#64748b' }}>
+              담당: <strong style={{ color: order.assigned_to ? '#334155' : '#c2410c' }}>{order.assigned_to || '미지정'}</strong>
+              {order.created_by ? ` (작성: ${order.created_by})` : ''}
+            </span>
+            <span style={{ color: manageMode ? '#dc2626' : normalized === '완료' ? '#15803d' : '#2563eb', fontWeight: '600', whiteSpace: 'nowrap' }}>
+              {manageMode ? '우측 상단 X로 삭제' : '보고 열기 →'}
+            </span>
+          </div>
+          <div style={{ fontSize: '11px', color: ackBy ? '#15803d' : '#c2410c', fontWeight: '600' }}>
+            {ackBy
+              ? `확인: ${ackBy}${ackAt ? ` (${formatAckTime(ackAt)})` : ''}`
+              : '확인 대기중 (확인 시 담당자 지정)'}
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   if (selectedOrder) {
     const cat = selectedOrder.category || '잉크테스트'
     const isPrepOrder = cat === '장비출고준비'
@@ -1136,6 +1451,8 @@ export default function WorkOrderBoard({ user, isAdmin }) {
     const orderSheetUrl = getSpecValue(selectedOrder, 'order_sheet_url') || getSpecValue(selectedOrder, 'order_sheet_image')
     const orderSheetName = getSpecValue(selectedOrder, 'order_sheet_name')
     const isSameDay = Boolean(getSpecValue(selectedOrder, 'is_same_day'))
+    const acknowledgedBy = getSpecValue(selectedOrder, 'acknowledged_by')
+    const acknowledgedAt = getSpecValue(selectedOrder, 'acknowledged_at')
 
     const leakIssues = logs.filter((l) => l.leak_status !== '없음').length
     const posIssues = logs.filter((l) => l.position_status !== '정상').length
@@ -1166,8 +1483,18 @@ export default function WorkOrderBoard({ user, isAdmin }) {
           </button>
 
           <div style={styles.buttonRow}>
+            {currentStatus === '미확인' && (
+              <button
+                type="button"
+                onClick={() => acknowledgeWorkOrder(selectedOrder, authorName)}
+                style={styles.btnAcknowledge}
+              >
+                <CheckCircle2 size={14} />
+                지시 확인 (담당자 지정 · 진행중 전환)
+              </button>
+            )}
             <span style={{ fontSize: '12px', color: '#64748b' }}>상태 변경:</span>
-            {['진행중', '완료'].map((st) => {
+            {['미확인', '진행중', '완료'].map((st) => {
               const active = currentStatus === st
               return (
                 <button
@@ -1192,7 +1519,23 @@ export default function WorkOrderBoard({ user, isAdmin }) {
           </div>
         </div>
 
-        <div style={styles.panel}>
+        <div
+          style={{
+            ...styles.panel,
+            backgroundColor:
+              currentStatus === '완료'
+                ? '#f0fdf4'
+                : currentStatus === '미확인'
+                  ? '#fff7ed'
+                  : '#ffffff',
+            border:
+              currentStatus === '완료'
+                ? '1px solid #86efac'
+                : currentStatus === '미확인'
+                  ? '1px solid #fdba74'
+                  : '1px solid #e2e8f0'
+          }}
+        >
           <div style={styles.headerRow}>
             <div style={{ flex: 1, minWidth: '280px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '6px' }}>
@@ -1250,7 +1593,23 @@ export default function WorkOrderBoard({ user, isAdmin }) {
             </div>
 
             <div style={{ fontSize: '12px', color: '#475569', textAlign: 'right', lineHeight: '1.65' }}>
-              <div>담당자: <strong style={{ color: '#0f172a' }}>{selectedOrder.assigned_to || authorName}</strong></div>
+              <div>작성자: <strong style={{ color: '#0f172a' }}>{selectedOrder.created_by || '-'}</strong></div>
+              <div>
+                담당자:{' '}
+                <strong style={{ color: selectedOrder.assigned_to ? '#0f172a' : '#c2410c' }}>
+                  {selectedOrder.assigned_to || '확인 전 미지정'}
+                </strong>
+              </div>
+              {acknowledgedBy ? (
+                <div style={{ color: '#15803d' }}>
+                  확인 완료: <strong>{acknowledgedBy}</strong>
+                  {acknowledgedAt ? ` (${formatAckTime(acknowledgedAt)})` : ''}
+                </div>
+              ) : (
+                <div style={{ color: '#c2410c' }}>
+                  확인 상태: <strong>미확인 (확인 시 담당자 지정)</strong>
+                </div>
+              )}
               {inkDisplay && (
                 <div>
                   잉크: <strong>{inkDisplay}</strong>
@@ -1355,12 +1714,13 @@ export default function WorkOrderBoard({ user, isAdmin }) {
                     style={{
                       ...styles.panel,
                       border: isDone ? '1px solid #86efac' : '1px solid #e2e8f0',
+                      backgroundColor: isDone ? '#f0fdf4' : '#ffffff',
                       display: 'flex',
                       flexDirection: 'column',
                       gap: '12px'
                     }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', paddingBottom: '10px', borderBottom: '1px solid #f1f5f9' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', paddingBottom: '10px', borderBottom: '1px solid #e2e8f0' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                         <span style={{ padding: '2px 8px', borderRadius: '6px', backgroundColor: '#0f172a', color: '#ffffff', fontSize: '11px', fontWeight: '700' }}>
                           #{index + 1}
@@ -1986,8 +2346,9 @@ export default function WorkOrderBoard({ user, isAdmin }) {
 
       <div style={styles.filterBar}>
         <div style={styles.filterTabs}>
-          {['전체', '진행중', '완료'].map((tab) => {
+          {STATUS_FILTER_OPTIONS.map((tab) => {
             const active = statusFilter === tab
+            const isUnreadTab = tab === '미확인'
             return (
               <button
                 key={tab}
@@ -1996,15 +2357,23 @@ export default function WorkOrderBoard({ user, isAdmin }) {
                 style={{
                   padding: '6px 14px',
                   borderRadius: '8px',
-                  border: 'none',
+                  border: isUnreadTab && !active && unreadCount > 0 ? '1px solid #fdba74' : 'none',
                   fontSize: '12px',
                   fontWeight: '600',
                   cursor: 'pointer',
-                  backgroundColor: active ? '#0f172a' : '#f1f5f9',
-                  color: active ? '#ffffff' : '#475569'
+                  backgroundColor: active
+                    ? '#0f172a'
+                    : isUnreadTab && unreadCount > 0
+                      ? '#ffedd5'
+                      : '#f1f5f9',
+                  color: active
+                    ? '#ffffff'
+                    : isUnreadTab && unreadCount > 0
+                      ? '#c2410c'
+                      : '#475569'
                 }}
               >
-                {tab}
+                {isUnreadTab ? `미확인 (${unreadCount})` : tab}
               </button>
             )
           })}
@@ -2030,75 +2399,58 @@ export default function WorkOrderBoard({ user, isAdmin }) {
         <div style={{ ...styles.panel, textAlign: 'center', color: '#64748b', fontSize: '13px' }}>
           등록된 업무지시서가 없습니다. &ldquo;새 업무지시서&rdquo; 버튼으로 추가해 주세요.
         </div>
-      ) : (
-        <div style={styles.grid3}>
-          {filteredOrders.map((order) => {
-            const normalized = normalizeStatus(order.status)
-            const cardDeliveryDate = getSpecValue(order, 'delivery_date')
-            const cardSerials = getSerialList(order)
+      ) : statusFilter === '전체' ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+          {SECTION_META.map((sec) => {
+            const list = groupedOrders[sec.key] || []
+            if (list.length === 0) return null
+
             return (
-              <div
-                key={order.id}
-                onClick={() => {
-                  if (!manageMode) setSelectedId(order.id)
-                }}
-                style={manageMode ? styles.cardManage : styles.card}
-              >
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '10px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <span style={getStatusBadgeStyle(normalized)}>{normalized}</span>
-                      <span style={{ fontSize: '11px', fontWeight: '600', color: '#64748b', backgroundColor: '#f1f5f9', padding: '2px 7px', borderRadius: '6px' }}>
-                        {order.category || '기타'}
-                      </span>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <span style={{ fontSize: '12px', color: '#94a3b8' }}>
-                        {cardDeliveryDate ? `납품예정 ${cardDeliveryDate}` : order.start_date}
-                      </span>
-                      {manageMode && (
-                        <button
-                          type="button"
-                          disabled={deletingId === order.id}
-                          onClick={(e) => handleDeleteOrder(e, order)}
-                          title="프로젝트 완전 삭제"
-                          style={styles.deleteBadgeBtn}
-                        >
-                          <X size={14} />
-                        </button>
-                      )}
-                    </div>
+              <section key={sec.key} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    paddingBottom: '8px',
+                    borderBottom: `2px solid ${sec.lineColor}`
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <span
+                      style={{
+                        fontSize: '15px',
+                        fontWeight: '700',
+                        color: sec.accentColor
+                      }}
+                    >
+                      {sec.label}
+                    </span>
+                    <span
+                      style={{
+                        padding: '2px 9px',
+                        borderRadius: '999px',
+                        fontSize: '12px',
+                        fontWeight: '700',
+                        backgroundColor: sec.badgeBg,
+                        color: sec.accentColor
+                      }}
+                    >
+                      {list.length}건
+                    </span>
                   </div>
-                  <h2 style={{ margin: '0 0 6px 0', fontSize: '16px', fontWeight: '700', color: '#0f172a' }}>
-                    {order.title}
-                  </h2>
-                  <div style={{ fontSize: '12px', color: '#64748b', marginBottom: '6px' }}>
-                    {order.company_name || '-'}
-                    {order.equipment_info ? ` · ${order.equipment_info}` : ''}
-                  </div>
-                  {cardSerials.length > 0 && (
-                    <div style={{ fontSize: '12px', color: '#334155', marginBottom: '6px' }}>
-                      S/N: <strong>{cardSerials.join(', ')}</strong>
-                    </div>
-                  )}
-                  {order.summary && (
-                    <p style={{ margin: 0, fontSize: '12px', color: '#475569', lineHeight: '1.5' }}>
-                      {order.summary}
-                    </p>
-                  )}
                 </div>
 
-                <div style={{ paddingTop: '12px', borderTop: '1px solid #f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '12px' }}>
-                  <span style={{ color: '#64748b' }}>
-                    담당: {order.assigned_to || authorName}
-                  </span>
-                  <span style={{ color: manageMode ? '#dc2626' : '#2563eb', fontWeight: '600' }}>
-                    {manageMode ? '우측 상단 X로 삭제' : '보고 열기 →'}
-                  </span>
+                <div style={styles.grid3}>
+                  {list.map((order) => renderOrderCard(order))}
                 </div>
-              </div>
+              </section>
             )
           })}
+        </div>
+      ) : (
+        <div style={styles.grid3}>
+          {filteredOrders.map((order) => renderOrderCard(order))}
         </div>
       )}
 
@@ -2132,6 +2484,27 @@ export default function WorkOrderBoard({ user, isAdmin }) {
                     <option key={cat} value={cat}>{cat}</option>
                   ))}
                 </select>
+              </div>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+              <div style={styles.formGroup}>
+                <label style={styles.label}>작성자</label>
+                <input
+                  type="text"
+                  value={authorName}
+                  readOnly
+                  style={{ ...styles.input, backgroundColor: '#f8fafc', color: '#64748b' }}
+                />
+              </div>
+              <div style={styles.formGroup}>
+                <label style={styles.label}>담당자 지정 방식</label>
+                <input
+                  type="text"
+                  value="확인하는 팀원이 담당자로 자동 지정"
+                  readOnly
+                  style={{ ...styles.input, backgroundColor: '#f8fafc', color: '#64748b' }}
+                />
               </div>
             </div>
 

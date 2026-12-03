@@ -13,6 +13,7 @@ import EngineerCalendar from './components/EngineerCalendar'
 import PurchaseRequest from './components/PurchaseRequest'
 import MobileCompanyView from './components/mobile/MobileCompanyView'
 import InventoryLedgerTab from './components/parts/InventoryLedgerTab'
+import WorkOrderBoard from './components/WorkOrderBoard'
 
 export default function App() {
   const [user, setUser] = useState(null)
@@ -204,6 +205,7 @@ export default function App() {
         />
         <main style={{ flex: 1, padding: '24px', overflowY: 'auto', boxSizing: 'border-box' }}>
           {currentMenu === 'calendar' && <EngineerCalendar user={user} isMobileView={false} />}
+          {currentMenu === 'work_orders' && <WorkOrderBoard user={user} isAdmin={isAdmin} />}
           {currentMenu === 'companies' && <CompanyManagement partsList={partsList} user={user} />}
           {currentMenu === 'parts' && <PartManagement user={user} />}
           {currentMenu === 'estimate' && <EstimateForm user={user} />}

@@ -114,7 +114,7 @@ export default function DeliveryHistoryTab({ refreshParts, user }) {
           summary: `[프린터 · ${meta.tag}] ${modelLabel || '프린터'} (S/N: ${sn})`,
           equipment_sn: sn,
           note: fallbackDetailsNote,
-          author: currentAuthorName,
+          author: mv.author || currentAuthorName,
           sortDate: dateStr,
           sortOrder: mv.moved_at ? new Date(mv.moved_at).getTime() : 0,
         }

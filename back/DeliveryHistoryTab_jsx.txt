@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react'
-import { supabase } from '../../supabaseClient'
+import { supabase } from '../supabaseClient'
 
 const PRINTER_MOVEMENT_BADGE = {
   INBOUND: { type: 'INBOUND', label: '입고', tag: '프린터 입고' },
@@ -11,7 +11,7 @@ const PRINTER_MOVEMENT_BADGE = {
   SCRAP: { type: 'OUTBOUND', label: '출고', tag: '폐기 처리' },
 }
 
-export default function DeliveryHistoryTab({ refreshParts }) {
+export default function DeliveryHistoryTab({ refreshParts, user }) {
   const [historyList, setHistoryList] = useState([])
   const [searchTerm, setSearchTerm] = useState('')
   const [filterType, setFilterType] = useState('ALL')
@@ -19,9 +19,11 @@ export default function DeliveryHistoryTab({ refreshParts }) {
 
   const [viewingDeliveryItem, setViewingDeliveryItem] = useState(null)
 
+  const currentAuthorName = user?.author || user?.full_name || user?.username || '사용자'
+
   useEffect(() => {
     fetchHistory()
-  }, [])
+  }, [currentAuthorName])
 
   const fetchHistory = async () => {
     setLoading(true)
@@ -112,7 +114,7 @@ export default function DeliveryHistoryTab({ refreshParts }) {
           summary: `[프린터 · ${meta.tag}] ${modelLabel || '프린터'} (S/N: ${sn})`,
           equipment_sn: sn,
           note: fallbackDetailsNote,
-          author: '프린터 관리',
+          author: currentAuthorName,
           sortDate: dateStr,
           sortOrder: mv.moved_at ? new Date(mv.moved_at).getTime() : 0,
         }
@@ -195,14 +197,6 @@ export default function DeliveryHistoryTab({ refreshParts }) {
         .replace(/\[DELIVERY_DETAILS:[\s\S]*$/, '')
         .trim() || '-'
     )
-  }
-
-  const formatLotOrSnLabel = (item) => {
-    if (!item?.selectedSn) return '해당없음'
-    if (item.expiry) {
-      return `${item.selectedSn} (기한: ${item.expiry})`
-    }
-    return item.selectedSn
   }
 
   const filteredHistory = historyList.filter((item) => {
@@ -636,9 +630,7 @@ export default function DeliveryHistoryTab({ refreshParts }) {
                           marginBottom: '8px',
                         }}
                       >
-                        {details?.kind === 'CONSUMABLES_MULTI'
-                          ? `장비 S/N 목록 (${details.equipmentSns.length}건)`
-                          : `출고 프린터 S/N 목록 (${details.equipmentSns.length}대)`}
+                        출고 프린터 S/N 목록 ({details.equipmentSns.length}대)
                       </span>
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
                         {details.equipmentSns.map((eqSn, idx) => (
@@ -780,11 +772,11 @@ export default function DeliveryHistoryTab({ refreshParts }) {
                             <th
                               style={{
                                 padding: '10px',
-                                width: '220px',
+                                width: '180px',
                                 borderBottom: '1px solid #CBD5E1',
                               }}
                             >
-                              부품 S/N / 로트
+                              부품 S/N
                             </th>
                             <th style={{ padding: '10px', borderBottom: '1px solid #CBD5E1' }}>
                               품명 / 규격
@@ -818,7 +810,7 @@ export default function DeliveryHistoryTab({ refreshParts }) {
                                 {it.code || '-'}
                               </td>
                               <td style={{ padding: '10px', fontWeight: '700', color: '#2563EB' }}>
-                                {formatLotOrSnLabel(it)}
+                                {it.selectedSn ? `${it.selectedSn}` : '해당없음'}
                               </td>
                               <td style={{ padding: '10px', fontWeight: '800', color: '#0F172A' }}>
                                 {it.name}

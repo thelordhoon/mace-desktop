@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react'
-import { supabase } from '../supabaseClient' // Header.jsx 위치에 맞게 경로 확인
+import { supabase } from '../supabaseClient'
 
 const ACK_CONTROLLER_USER = '이현희'
 const ALERT_STATE_ROW_ID = 1
@@ -156,9 +156,19 @@ export default function Header({
     }
   }, [refreshDeliveryAlerts])
 
-  const handleDeliveryAlertClick = async () => {
+  const handleDeliveryAlertClick = async (e) => {
+    if (e) e.stopPropagation()
+
+    console.log('[header.jsx] 입·출고 알림 배너 클릭:', {
+      hasNavigateFn: typeof onNavigateDeliveryHistory === 'function',
+      displayName,
+      isAckController,
+    })
+
     if (typeof onNavigateDeliveryHistory === 'function') {
       onNavigateDeliveryHistory()
+    } else {
+      console.warn('[header.jsx] onNavigateDeliveryHistory prop이 전달되지 않았습니다.')
     }
 
     // '이현희'가 클릭했을 때만 DB 기준 시각을 갱신해 전체 사용자 알림 해제
@@ -332,7 +342,12 @@ export default function Header({
         {/* 입·출고 이력 알림 배너 (전체 사용자 표시, 클릭 시 이력관리 이동, 이현희 클릭 시 전체 해제) */}
         {deliveryAlert && !isMobileView && (
           <div
+            role="button"
+            tabIndex={0}
             onClick={handleDeliveryAlertClick}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') handleDeliveryAlertClick(e)
+            }}
             title="클릭하여 출고증 이력관리 페이지로 이동"
             style={{
               display: 'flex',
@@ -347,6 +362,8 @@ export default function Header({
               border: '1px solid #bae6fd',
               color: '#0369a1',
               boxShadow: '0 1px 2px rgba(0,0,0,0.04)',
+              position: 'relative',
+              zIndex: 20,
             }}
           >
             <span>📦</span>
