@@ -148,7 +148,7 @@ export default function Header({
   }, [syncAllAlerts, refreshDeliveryAlert, refreshWorkOrderAlerts])
 
   const handleDeliveryBannerClick = async () => {
-    const currentName = (user?.name || user?.username || '').trim()
+    const currentName = (user?.full_name || user?.name || user?.username || '').trim()
     if (deliveryAlert && currentName === ACK_CONTROLLER_USER) {
       try {
         await supabase
@@ -181,6 +181,7 @@ export default function Header({
     }
   }
 
+  const displayUserName = user?.full_name || user?.name || user?.author || user?.username || ''
   const hasPurchaseAlert = Array.isArray(purchaseAlerts) && purchaseAlerts.length > 0
   const hasDeliveryAlert = Boolean(deliveryAlert && deliveryAlert.count > 0)
   const hasWorkOrderAlert = workOrderCount > 0
@@ -308,7 +309,7 @@ export default function Header({
       {user && (
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexShrink: 0 }}>
           <span style={{ fontSize: '12px', fontWeight: '600', color: '#334155', whiteSpace: 'nowrap' }}>
-            {user.name || user.username}
+            {displayUserName}
           </span>
           {typeof onLogout === 'function' && (
             <button
