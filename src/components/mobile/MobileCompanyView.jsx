@@ -295,7 +295,7 @@ export default function MobileCompanyView({
       let reportImageUrl = ''
       const targetCaptureEl = reportPrintCardRef.current
       if (targetCaptureEl) {
-        const captureWidth = targetCaptureEl.scrollWidth || targetCaptureEl.offsetWidth || 640
+        const captureWidth = targetCaptureEl.scrollWidth || targetCaptureEl.offsetWidth || 700
         const captureHeight = targetCaptureEl.scrollHeight || targetCaptureEl.offsetHeight
         const canvas = await html2canvas(targetCaptureEl, {
           scale: 2,
@@ -303,7 +303,7 @@ export default function MobileCompanyView({
           backgroundColor: '#ffffff',
           width: captureWidth,
           height: captureHeight,
-          windowWidth: Math.max(captureWidth + 80, 800),
+          windowWidth: Math.max(captureWidth + 80, 900),
           scrollX: 0,
           scrollY: 0,
         })
@@ -545,7 +545,7 @@ export default function MobileCompanyView({
           paddingBottom: '40px',
         }}
       >
-        {/* 캡처 전용 리포트 출력 카드 (화면 밖 고정 폭 스냅샷) */}
+        {/* 캡처 전용 리포트 출력 카드 (화면 밖 고정 폭 · 큰 글씨 스냅샷) */}
         <div
           style={{
             position: 'fixed',
@@ -558,12 +558,12 @@ export default function MobileCompanyView({
           <div
             ref={reportPrintCardRef}
             style={{
-              width: '640px',
+              width: '700px',
               boxSizing: 'border-box',
               backgroundColor: '#ffffff',
-              padding: '28px',
-              borderRadius: '16px',
-              border: '1px solid #CBD5E1',
+              padding: '32px',
+              borderRadius: '18px',
+              border: '1.5px solid #CBD5E1',
               color: '#0F172A',
               fontFamily: 'inherit',
             }}
@@ -573,35 +573,35 @@ export default function MobileCompanyView({
                 display: 'flex',
                 justifyContent: 'space-between',
                 alignItems: 'flex-end',
-                borderBottom: '2.5px solid #0F172A',
-                paddingBottom: '14px',
-                marginBottom: '18px',
-                gap: '12px',
+                borderBottom: '3px solid #0F172A',
+                paddingBottom: '16px',
+                marginBottom: '20px',
+                gap: '14px',
               }}
             >
               <div>
-                <div style={{ fontSize: '12px', fontWeight: '800', color: '#2563EB', marginBottom: '4px' }}>
+                <div style={{ fontSize: '14px', fontWeight: '800', color: '#2563EB', marginBottom: '6px' }}>
                   (주)메이쓰 MACE CO., LTD. · 기술지원부
                 </div>
-                <div style={{ fontSize: '22px', fontWeight: '900', color: '#0F172A', lineHeight: 1.25 }}>
+                <div style={{ fontSize: '26px', fontWeight: '900', color: '#0F172A', lineHeight: 1.25 }}>
                   {selectedCompany.name}
                 </div>
                 {selectedCompany.address && (
-                  <div style={{ fontSize: '12px', color: '#64748B', marginTop: '4px', wordBreak: 'break-word' }}>
+                  <div style={{ fontSize: '14px', color: '#475569', marginTop: '6px', wordBreak: 'break-word' }}>
                     {selectedCompany.address}
                   </div>
                 )}
               </div>
               <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                <div style={{ fontSize: '11px', fontWeight: '700', color: '#64748B' }}>작업일자</div>
+                <div style={{ fontSize: '13px', fontWeight: '700', color: '#64748B' }}>작업일자</div>
                 <div
                   style={{
-                    fontSize: '14px',
+                    fontSize: '17px',
                     fontWeight: '800',
                     color: '#0F172A',
                     backgroundColor: '#F1F5F9',
-                    padding: '6px 10px',
-                    borderRadius: '8px',
+                    padding: '8px 14px',
+                    borderRadius: '10px',
                     marginTop: '4px',
                   }}
                 >
@@ -614,13 +614,14 @@ export default function MobileCompanyView({
               style={{
                 display: 'grid',
                 gridTemplateColumns: '1fr 1fr',
-                gap: '10px',
+                gap: '12px',
                 backgroundColor: '#F8FAFC',
                 border: '1px solid #E2E8F0',
-                borderRadius: '12px',
-                padding: '14px',
-                marginBottom: '16px',
-                fontSize: '13px',
+                borderRadius: '14px',
+                padding: '16px 18px',
+                marginBottom: '20px',
+                fontSize: '15px',
+                lineHeight: 1.45,
               }}
             >
               <div>
@@ -645,10 +646,10 @@ export default function MobileCompanyView({
               </div>
             </div>
 
-            <div style={{ marginBottom: '16px' }}>
+            <div style={{ marginBottom: '20px' }}>
               <div
                 style={{
-                  fontSize: '13px',
+                  fontSize: '15px',
                   fontWeight: '800',
                   color: '#334155',
                   marginBottom: '8px',
@@ -660,24 +661,24 @@ export default function MobileCompanyView({
                 style={{
                   backgroundColor: '#F8FAFC',
                   border: '1px solid #E2E8F0',
-                  borderRadius: '12px',
-                  padding: '14px',
-                  fontSize: '14px',
-                  lineHeight: 1.55,
+                  borderRadius: '14px',
+                  padding: '16px 18px',
+                  fontSize: '16px',
+                  lineHeight: 1.6,
                   color: '#0F172A',
                   whiteSpace: 'pre-wrap',
                   wordBreak: 'break-word',
-                  minHeight: '84px',
+                  minHeight: '100px',
                 }}
               >
                 {workContent || '-'}
               </div>
             </div>
 
-            <div style={{ marginBottom: '18px' }}>
+            <div style={{ marginBottom: '22px' }}>
               <div
                 style={{
-                  fontSize: '13px',
+                  fontSize: '15px',
                   fontWeight: '800',
                   color: '#334155',
                   marginBottom: '8px',
@@ -689,16 +690,16 @@ export default function MobileCompanyView({
                 style={{
                   backgroundColor: '#F8FAFC',
                   border: '1px solid #E2E8F0',
-                  borderRadius: '12px',
-                  padding: '12px 14px',
-                  fontSize: '13px',
+                  borderRadius: '14px',
+                  padding: '14px 18px',
+                  fontSize: '15px',
                   color: '#0F172A',
                 }}
               >
                 {activeSnapshotParts.length === 0 ? (
                   <span style={{ color: '#94A3B8' }}>교체 부품 없음</span>
                 ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                     {activeSnapshotParts.map((up, i) => (
                       <div
                         key={i}
@@ -708,8 +709,8 @@ export default function MobileCompanyView({
                           alignItems: 'center',
                           borderBottom:
                             i < activeSnapshotParts.length - 1 ? '1px dashed #E2E8F0' : 'none',
-                          paddingBottom: i < activeSnapshotParts.length - 1 ? '6px' : 0,
-                          gap: '12px',
+                          paddingBottom: i < activeSnapshotParts.length - 1 ? '8px' : 0,
+                          gap: '14px',
                         }}
                       >
                         <span style={{ fontWeight: '700', wordBreak: 'break-word' }}>
@@ -730,21 +731,21 @@ export default function MobileCompanyView({
                 display: 'flex',
                 justifyContent: 'space-between',
                 alignItems: 'center',
-                borderTop: '1px solid #E2E8F0',
-                paddingTop: '14px',
-                gap: '16px',
+                borderTop: '1.5px solid #E2E8F0',
+                paddingTop: '16px',
+                gap: '18px',
               }}
             >
-              <div style={{ fontSize: '12px', color: '#64748B', lineHeight: 1.5 }}>
-                <div style={{ fontWeight: '700', color: '#334155' }}>고객 확인 서명</div>
+              <div style={{ fontSize: '14px', color: '#475569', lineHeight: 1.6 }}>
+                <div style={{ fontWeight: '800', fontSize: '15px', color: '#1E293B' }}>고객 확인 서명</div>
                 <div>확인 담당: {selectedManager || '-'}</div>
               </div>
               <div
                 style={{
-                  width: '220px',
-                  height: '86px',
-                  border: '1px solid #CBD5E1',
-                  borderRadius: '10px',
+                  width: '260px',
+                  height: '105px',
+                  border: '1.5px solid #CBD5E1',
+                  borderRadius: '12px',
                   backgroundColor: '#F8FAFC',
                   display: 'flex',
                   alignItems: 'center',
@@ -760,7 +761,7 @@ export default function MobileCompanyView({
                     style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
                   />
                 ) : (
-                  <span style={{ fontSize: '12px', color: '#94A3B8' }}>서명 없음</span>
+                  <span style={{ fontSize: '14px', color: '#94A3B8' }}>서명 없음</span>
                 )}
               </div>
             </div>
@@ -2067,17 +2068,24 @@ export default function MobileCompanyView({
               left: 0,
               right: 0,
               bottom: 0,
-              backgroundColor: 'rgba(0,0,0,0.8)',
+              backgroundColor: 'rgba(0,0,0,0.82)',
               display: 'flex',
               justifyContent: 'center',
               alignItems: 'center',
               zIndex: 1200,
-              padding: '16px',
+              padding: '20px',
             }}
             onClick={() => setSelectedReportImage(null)}
           >
             <div
-              style={{ position: 'relative', maxWidth: '100%', maxHeight: '90vh' }}
+              style={{
+                position: 'relative',
+                width: 'min(92vw, 760px)',
+                maxHeight: '90vh',
+                display: 'flex',
+                justifyContent: 'center',
+                alignItems: 'center',
+              }}
               onClick={(e) => e.stopPropagation()}
             >
               <button
@@ -2085,15 +2093,17 @@ export default function MobileCompanyView({
                 onClick={() => setSelectedReportImage(null)}
                 style={{
                   position: 'absolute',
-                  top: '-36px',
+                  top: '-40px',
                   right: 0,
                   border: 'none',
                   background: '#EF4444',
                   color: '#fff',
-                  width: '30px',
-                  height: '30px',
+                  width: '34px',
+                  height: '34px',
                   borderRadius: '50%',
+                  fontSize: '15px',
                   fontWeight: '800',
+                  cursor: 'pointer',
                 }}
               >
                 ✕
@@ -2101,7 +2111,13 @@ export default function MobileCompanyView({
               <img
                 src={selectedReportImage}
                 alt="Service Report"
-                style={{ maxWidth: '100%', maxHeight: '85vh', borderRadius: '10px' }}
+                style={{
+                  width: '100%',
+                  maxHeight: '88vh',
+                  objectFit: 'contain',
+                  borderRadius: '14px',
+                  backgroundColor: '#ffffff',
+                }}
               />
             </div>
           </div>
