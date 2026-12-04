@@ -50,6 +50,7 @@ export default function MobileCompanyView({
   const [modelName, setModelName] = useState('JET2Neo')
   const [workContent, setWorkContent] = useState('')
   const [selectedManager, setSelectedManager] = useState('')
+  const [signatureDataUrl, setSignatureDataUrl] = useState('')
 
   // 교체 부품 상태
   const [usedParts, setUsedParts] = useState([
@@ -81,6 +82,7 @@ export default function MobileCompanyView({
 
   const sigCanvas = useRef({})
   const reportFormRef = useRef(null)
+  const reportPrintCardRef = useRef(null)
 
   useEffect(() => {
     if (initialSearchTerm) {
@@ -244,6 +246,20 @@ export default function MobileCompanyView({
     setEndMin(mm)
   }
 
+  const syncSignaturePreview = () => {
+    try {
+      if (sigCanvas.current && typeof sigCanvas.current.isEmpty === 'function') {
+        if (sigCanvas.current.isEmpty()) {
+          setSignatureDataUrl('')
+        } else {
+          setSignatureDataUrl(sigCanvas.current.toDataURL('image/png'))
+        }
+      }
+    } catch (e) {
+      setSignatureDataUrl('')
+    }
+  }
+
   const handleSaveReport = async (e) => {
     e.preventDefault()
     if (!selectedCompany) return
@@ -265,12 +281,32 @@ export default function MobileCompanyView({
 
     setUploading(true)
     try {
+      let currentSigUrl = signatureDataUrl
+      try {
+        if (sigCanvas.current && typeof sigCanvas.current.isEmpty === 'function') {
+          currentSigUrl = sigCanvas.current.isEmpty()
+            ? ''
+            : sigCanvas.current.toDataURL('image/png')
+          setSignatureDataUrl(currentSigUrl)
+        }
+      } catch (sigErr) {}
+
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+
       let reportImageUrl = ''
-      if (reportFormRef.current) {
-        const canvas = await html2canvas(reportFormRef.current, {
+      const targetCaptureEl = reportPrintCardRef.current
+      if (targetCaptureEl) {
+        const captureWidth = targetCaptureEl.scrollWidth || targetCaptureEl.offsetWidth || 640
+        const captureHeight = targetCaptureEl.scrollHeight || targetCaptureEl.offsetHeight
+        const canvas = await html2canvas(targetCaptureEl, {
           scale: 2,
           useCORS: true,
-          width: 440,
+          backgroundColor: '#ffffff',
+          width: captureWidth,
+          height: captureHeight,
+          windowWidth: Math.max(captureWidth + 80, 800),
+          scrollX: 0,
+          scrollY: 0,
         })
         const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'))
         if (blob) {
@@ -441,6 +477,7 @@ export default function MobileCompanyView({
       alert('서비스 리포트가 저장되었습니다.')
       setWorkContent('')
       setSn('')
+      setSignatureDataUrl('')
       setUsedParts([{ partId: '', name: '', quantity: 1, selectedSn: '', isCustomSn: false }])
       if (sigCanvas.current && typeof sigCanvas.current.clear === 'function') {
         sigCanvas.current.clear()
@@ -498,6 +535,8 @@ export default function MobileCompanyView({
   // 1. 서비스 리포트 작성 뷰
   // =========================================================================
   if (viewMode === 'report' && selectedCompany) {
+    const activeSnapshotParts = usedParts.filter((p) => p.name && p.name.trim())
+
     return (
       <div
         style={{
@@ -507,6 +546,228 @@ export default function MobileCompanyView({
           paddingBottom: '40px',
         }}
       >
+        {/* 캡처 전용 리포트 출력 카드 (화면 밖 고정 폭 스냅샷) */}
+        <div
+          style={{
+            position: 'fixed',
+            left: '-10000px',
+            top: 0,
+            pointerEvents: 'none',
+            zIndex: -1,
+          }}
+        >
+          <div
+            ref={reportPrintCardRef}
+            style={{
+              width: '640px',
+              boxSizing: 'border-box',
+              backgroundColor: '#ffffff',
+              padding: '28px',
+              borderRadius: '16px',
+              border: '1px solid #CBD5E1',
+              color: '#0F172A',
+              fontFamily: 'inherit',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'flex-end',
+                borderBottom: '2.5px solid #0F172A',
+                paddingBottom: '14px',
+                marginBottom: '18px',
+                gap: '12px',
+              }}
+            >
+              <div>
+                <div style={{ fontSize: '12px', fontWeight: '800', color: '#2563EB', marginBottom: '4px' }}>
+                  (주)메이쓰 MACE CO., LTD. · 기술지원부
+                </div>
+                <div style={{ fontSize: '22px', fontWeight: '900', color: '#0F172A', lineHeight: 1.25 }}>
+                  {selectedCompany.name}
+                </div>
+                {selectedCompany.address && (
+                  <div style={{ fontSize: '12px', color: '#64748B', marginTop: '4px', wordBreak: 'break-word' }}>
+                    {selectedCompany.address}
+                  </div>
+                )}
+              </div>
+              <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                <div style={{ fontSize: '11px', fontWeight: '700', color: '#64748B' }}>작업일자</div>
+                <div
+                  style={{
+                    fontSize: '14px',
+                    fontWeight: '800',
+                    color: '#0F172A',
+                    backgroundColor: '#F1F5F9',
+                    padding: '6px 10px',
+                    borderRadius: '8px',
+                    marginTop: '4px',
+                  }}
+                >
+                  {workDate || '-'}
+                </div>
+              </div>
+            </div>
+
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '1fr 1fr',
+                gap: '10px',
+                backgroundColor: '#F8FAFC',
+                border: '1px solid #E2E8F0',
+                borderRadius: '12px',
+                padding: '14px',
+                marginBottom: '16px',
+                fontSize: '13px',
+              }}
+            >
+              <div>
+                <span style={{ color: '#64748B', fontWeight: '700' }}>작업 시간: </span>
+                <strong style={{ color: '#0F172A' }}>
+                  {startHour}:{startMin} ~ {endHour}:{endMin}
+                </strong>
+              </div>
+              <div>
+                <span style={{ color: '#64748B', fontWeight: '700' }}>모델명 / S/N: </span>
+                <strong style={{ color: '#0F172A' }}>
+                  {modelName || '-'} {sn ? `/ ${sn}` : ''}
+                </strong>
+              </div>
+              <div>
+                <span style={{ color: '#64748B', fontWeight: '700' }}>고객 담당자: </span>
+                <strong style={{ color: '#0F172A' }}>{selectedManager || '-'}</strong>
+              </div>
+              <div>
+                <span style={{ color: '#64748B', fontWeight: '700' }}>작성 엔지니어: </span>
+                <strong style={{ color: '#2563EB' }}>{currentLoggedInName || '-'}</strong>
+              </div>
+            </div>
+
+            <div style={{ marginBottom: '16px' }}>
+              <div
+                style={{
+                  fontSize: '13px',
+                  fontWeight: '800',
+                  color: '#334155',
+                  marginBottom: '8px',
+                }}
+              >
+                작업 내용
+              </div>
+              <div
+                style={{
+                  backgroundColor: '#F8FAFC',
+                  border: '1px solid #E2E8F0',
+                  borderRadius: '12px',
+                  padding: '14px',
+                  fontSize: '14px',
+                  lineHeight: 1.55,
+                  color: '#0F172A',
+                  whiteSpace: 'pre-wrap',
+                  wordBreak: 'break-word',
+                  minHeight: '84px',
+                }}
+              >
+                {workContent || '-'}
+              </div>
+            </div>
+
+            <div style={{ marginBottom: '18px' }}>
+              <div
+                style={{
+                  fontSize: '13px',
+                  fontWeight: '800',
+                  color: '#334155',
+                  marginBottom: '8px',
+                }}
+              >
+                교체 부품 및 수량 / S/N
+              </div>
+              <div
+                style={{
+                  backgroundColor: '#F8FAFC',
+                  border: '1px solid #E2E8F0',
+                  borderRadius: '12px',
+                  padding: '12px 14px',
+                  fontSize: '13px',
+                  color: '#0F172A',
+                }}
+              >
+                {activeSnapshotParts.length === 0 ? (
+                  <span style={{ color: '#94A3B8' }}>교체 부품 없음</span>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    {activeSnapshotParts.map((up, i) => (
+                      <div
+                        key={i}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          borderBottom:
+                            i < activeSnapshotParts.length - 1 ? '1px dashed #E2E8F0' : 'none',
+                          paddingBottom: i < activeSnapshotParts.length - 1 ? '6px' : 0,
+                          gap: '12px',
+                        }}
+                      >
+                        <span style={{ fontWeight: '700', wordBreak: 'break-word' }}>
+                          {i + 1}. {up.name}
+                        </span>
+                        <span style={{ fontWeight: '800', color: '#2563EB', flexShrink: 0 }}>
+                          {up.selectedSn ? `S/N: ${up.selectedSn}` : `${up.quantity || 1}개`}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                borderTop: '1px solid #E2E8F0',
+                paddingTop: '14px',
+                gap: '16px',
+              }}
+            >
+              <div style={{ fontSize: '12px', color: '#64748B', lineHeight: 1.5 }}>
+                <div style={{ fontWeight: '700', color: '#334155' }}>고객 확인 서명</div>
+                <div>확인 담당: {selectedManager || '-'}</div>
+              </div>
+              <div
+                style={{
+                  width: '220px',
+                  height: '86px',
+                  border: '1px solid #CBD5E1',
+                  borderRadius: '10px',
+                  backgroundColor: '#F8FAFC',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  overflow: 'hidden',
+                  flexShrink: 0,
+                }}
+              >
+                {currentSigUrl || signatureDataUrl ? (
+                  <img
+                    src={currentSigUrl || signatureDataUrl}
+                    alt="고객 서명"
+                    style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
+                  />
+                ) : (
+                  <span style={{ fontSize: '12px', color: '#94A3B8' }}>서명 없음</span>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+
         <div
           style={{
             display: 'flex',
@@ -1131,7 +1392,10 @@ export default function MobileCompanyView({
                 <label style={{ ...labelStyle, marginBottom: 0 }}>고객 서명</label>
                 <button
                   type="button"
-                  onClick={() => sigCanvas.current?.clear()}
+                  onClick={() => {
+                    sigCanvas.current?.clear()
+                    setSignatureDataUrl('')
+                  }}
                   style={{
                     border: 'none',
                     background: '#F1F5F9',
@@ -1146,6 +1410,8 @@ export default function MobileCompanyView({
                 </button>
               </div>
               <div
+                onMouseUp={syncSignaturePreview}
+                onTouchEnd={syncSignaturePreview}
                 style={{
                   border: '1px solid #CBD5E1',
                   borderRadius: '10px',
