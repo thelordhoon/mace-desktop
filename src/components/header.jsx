@@ -43,38 +43,60 @@ export default function Header({
 
   const refreshDeliveryAlert = useCallback(async () => {
     try {
-      const { data: stateRow } = await supabase
+      const { data: stateRow, error: stateError } = await supabase
         .from('delivery_alert_state')
         .select('acked_at')
         .eq('id', 1)
         .maybeSingle()
 
+      if (stateError) {
+        console.error('delivery_alert_state 조회 실패:', stateError)
+      }
+
       const ackedAt = stateRow?.acked_at ? new Date(stateRow.acked_at) : null
 
-      const [{ data: dhRows }, { data: pmRows }] = await Promise.all([
-        supabase
-          .from('delivery_history')
-          .select('id, created_at, delivery_date')
-          .order('created_at', { ascending: false })
-          .limit(50),
-        supabase
-          .from('printer_movements')
-          .select('id, created_at, movement_date')
-          .order('created_at', { ascending: false })
-          .limit(50)
-      ])
+      const [{ data: dhRows, error: dhError }, { data: pmRows, error: pmError }] =
+        await Promise.all([
+          supabase
+            .from('delivery_history')
+            .select('id, created_at, date')
+            .order('created_at', { ascending: false })
+            .limit(50),
+          supabase
+            .from('printer_movements')
+            .select('id, moved_at, movement_date')
+            .order('moved_at', { ascending: false })
+            .limit(50)
+        ])
+
+      if (dhError) {
+        console.error('delivery_history 알림 조회 실패:', dhError)
+      }
+      if (pmError) {
+        console.error('printer_movements 알림 조회 실패:', pmError)
+      }
 
       const newItems = []
       for (const row of dhRows || []) {
         const t = row.created_at ? new Date(row.created_at) : null
-        if (t && (!ackedAt || t > ackedAt)) {
-          newItems.push({ source: 'dh', id: row.id, time: t, dateStr: row.delivery_date })
+        if (t && !Number.isNaN(t.getTime()) && (!ackedAt || t > ackedAt)) {
+          newItems.push({
+            source: 'dh',
+            id: row.id,
+            time: t,
+            dateStr: row.date
+          })
         }
       }
       for (const row of pmRows || []) {
-        const t = row.created_at ? new Date(row.created_at) : null
-        if (t && (!ackedAt || t > ackedAt)) {
-          newItems.push({ source: 'pm', id: row.id, time: t, dateStr: row.movement_date })
+        const t = row.moved_at ? new Date(row.moved_at) : null
+        if (t && !Number.isNaN(t.getTime()) && (!ackedAt || t > ackedAt)) {
+          newItems.push({
+            source: 'pm',
+            id: row.id,
+            time: t,
+            dateStr: row.movement_date
+          })
         }
       }
 
@@ -114,10 +136,26 @@ export default function Header({
 
     const channel = supabase
       .channel('header-all-alerts-realtime')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'delivery_history' }, refreshDeliveryAlert)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'printer_movements' }, refreshDeliveryAlert)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'delivery_alert_state' }, refreshDeliveryAlert)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'work_orders' }, refreshWorkOrderAlerts)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'delivery_history' },
+        refreshDeliveryAlert
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'printer_movements' },
+        refreshDeliveryAlert
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'delivery_alert_state' },
+        refreshDeliveryAlert
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'work_orders' },
+        refreshWorkOrderAlerts
+      )
       .subscribe()
 
     const intervalId = window.setInterval(() => {

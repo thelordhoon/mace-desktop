@@ -1,410 +1,337 @@
 import React, { useState, useEffect, useCallback } from 'react'
 import { supabase } from '../supabaseClient'
+import { Bell, PackageCheck, ClipboardList } from 'lucide-react'
 
 const ACK_CONTROLLER_USER = '이현희'
-const ALERT_STATE_ROW_ID = 1
-
-function parseEventDate(row, kind) {
-  if (kind === 'PRINTER') {
-    if (row.moved_at) return new Date(row.moved_at)
-    if (row.created_at) return new Date(row.created_at)
-  } else {
-    if (row.created_at) return new Date(row.created_at)
-    if (row.date) {
-      const parts = String(row.date).split('-').map(Number)
-      if (parts.length === 3 && parts.every((n) => !Number.isNaN(n))) {
-        return new Date(parts[0], parts[1] - 1, parts[2], 0, 0, 0)
-      }
-      return new Date(row.date)
-    }
-  }
-  return null
-}
-
-function formatMonthDayLabel(dateObj) {
-  return `${dateObj.getMonth() + 1}월${dateObj.getDate()}일기준`
-}
+const POLL_INTERVAL_MS = 5000
 
 export default function Header({
   user,
   onLogout,
   purchaseAlerts = [],
+  unreadWorkOrderCount,
   onNavigatePurchase,
   onNavigateDeliveryHistory,
-  isMobileView = false,
+  onNavigateWorkOrders,
+  isMobileView = false
 }) {
-  const displayName = user?.author || user?.full_name || user?.username || '사용자'
-  const isAckController = displayName.trim() === ACK_CONTROLLER_USER
-
   const [deliveryAlert, setDeliveryAlert] = useState(null)
+  const [workOrderCount, setWorkOrderCount] = useState(
+    typeof unreadWorkOrderCount === 'number' ? unreadWorkOrderCount : 0
+  )
 
-  const fetchAckTimestamp = useCallback(async () => {
-    const { data, error } = await supabase
-      .from('delivery_alert_state')
-      .select('acked_at')
-      .eq('id', ALERT_STATE_ROW_ID)
-      .maybeSingle()
-
-    if (error) {
-      throw error
+  useEffect(() => {
+    if (typeof unreadWorkOrderCount === 'number') {
+      setWorkOrderCount(unreadWorkOrderCount)
     }
+  }, [unreadWorkOrderCount])
 
-    if (!data?.acked_at) {
-      return 0
+  const refreshWorkOrderAlerts = useCallback(async () => {
+    try {
+      const { data, error } = await supabase
+        .from('work_orders')
+        .select('id, status')
+        .eq('status', '미확인')
+
+      if (!error) {
+        setWorkOrderCount(Array.isArray(data) ? data.length : 0)
+      }
+    } catch (err) {
+      console.error('업무지시서 알림 집계 실패:', err)
     }
-
-    const parsed = new Date(data.acked_at).getTime()
-    return Number.isNaN(parsed) ? 0 : parsed
   }, [])
 
-  const refreshDeliveryAlerts = useCallback(async () => {
+  const refreshDeliveryAlert = useCallback(async () => {
     try {
-      const [
-        { data: partsRows, error: partsErr },
-        { data: printerRows, error: printerErr },
-        ackTime,
-      ] = await Promise.all([
-        supabase.from('delivery_history').select('*'),
-        supabase.from('printer_movements').select('*'),
-        fetchAckTimestamp(),
+      const { data: stateRow } = await supabase
+        .from('delivery_alert_state')
+        .select('acked_at')
+        .eq('id', 1)
+        .maybeSingle()
+
+      const ackedAt = stateRow?.acked_at ? new Date(stateRow.acked_at) : null
+
+      const [{ data: dhRows }, { data: pmRows }] = await Promise.all([
+        supabase
+          .from('delivery_history')
+          .select('id, created_at, delivery_date')
+          .order('created_at', { ascending: false })
+          .limit(50),
+        supabase
+          .from('printer_movements')
+          .select('id, created_at, movement_date')
+          .order('created_at', { ascending: false })
+          .limit(50)
       ])
 
-      if (partsErr) throw partsErr
-      if (printerErr) throw printerErr
-
-      const unackedEvents = []
-
-      for (const row of partsRows || []) {
-        const dt = parseEventDate(row, 'PARTS')
-        if (!dt || Number.isNaN(dt.getTime())) continue
-        const time = dt.getTime()
-        if (time > ackTime) {
-          unackedEvents.push({
-            time,
-            numericId: Number(row.id) || 0,
-            dateObj: dt,
-          })
+      const newItems = []
+      for (const row of dhRows || []) {
+        const t = row.created_at ? new Date(row.created_at) : null
+        if (t && (!ackedAt || t > ackedAt)) {
+          newItems.push({ source: 'dh', id: row.id, time: t, dateStr: row.delivery_date })
+        }
+      }
+      for (const row of pmRows || []) {
+        const t = row.created_at ? new Date(row.created_at) : null
+        if (t && (!ackedAt || t > ackedAt)) {
+          newItems.push({ source: 'pm', id: row.id, time: t, dateStr: row.movement_date })
         }
       }
 
-      for (const row of printerRows || []) {
-        const dt = parseEventDate(row, 'PRINTER')
-        if (!dt || Number.isNaN(dt.getTime())) continue
-        const time = dt.getTime()
-        if (time > ackTime) {
-          unackedEvents.push({
-            time,
-            numericId: Number(row.id) || 0,
-            dateObj: dt,
-          })
-        }
-      }
-
-      if (unackedEvents.length === 0) {
+      if (newItems.length === 0) {
         setDeliveryAlert(null)
         return
       }
 
-      unackedEvents.sort((a, b) => {
-        if (b.time !== a.time) return b.time - a.time
-        return b.numericId - a.numericId
-      })
-
-      const latestEvent = unackedEvents[0]
-      const maxUnackedTime = Math.max(...unackedEvents.map((e) => e.time))
+      newItems.sort((a, b) => b.time - a.time)
+      const latest = newItems[0]
+      let labelDate = ''
+      if (latest.dateStr && /^\d{4}-\d{2}-\d{2}/.test(String(latest.dateStr))) {
+        const [, m, d] = String(latest.dateStr).slice(0, 10).split('-')
+        labelDate = `${Number(m)}월${Number(d)}일기준`
+      } else {
+        const kst = new Date(latest.time.getTime() + 9 * 3600 * 1000)
+        labelDate = `${kst.getUTCMonth() + 1}월${kst.getUTCDate()}일기준`
+      }
 
       setDeliveryAlert({
-        count: unackedEvents.length,
-        dateLabel: formatMonthDayLabel(latestEvent.dateObj),
-        latestTime: maxUnackedTime,
+        count: newItems.length,
+        labelDate,
+        latestAt: latest.time.toISOString()
       })
     } catch (err) {
-      console.error('입·출고 알림 집계 실패:', err)
+      console.error('입출고 알림 집계 실패:', err)
     }
-  }, [fetchAckTimestamp])
+  }, [])
+
+  const syncAllAlerts = useCallback(() => {
+    refreshDeliveryAlert()
+    refreshWorkOrderAlerts()
+  }, [refreshDeliveryAlert, refreshWorkOrderAlerts])
 
   useEffect(() => {
-    refreshDeliveryAlerts()
+    syncAllAlerts()
 
     const channel = supabase
-      .channel('header-delivery-history-shared-alerts')
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'delivery_history' },
-        () => {
-          refreshDeliveryAlerts()
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'printer_movements' },
-        () => {
-          refreshDeliveryAlerts()
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'delivery_alert_state' },
-        () => {
-          refreshDeliveryAlerts()
-        }
-      )
+      .channel('header-all-alerts-realtime')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'delivery_history' }, refreshDeliveryAlert)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'printer_movements' }, refreshDeliveryAlert)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'delivery_alert_state' }, refreshDeliveryAlert)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'work_orders' }, refreshWorkOrderAlerts)
       .subscribe()
 
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        syncAllAlerts()
+      }
+    }, POLL_INTERVAL_MS)
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        syncAllAlerts()
+      }
+    }
+
+    const handleWindowFocus = () => {
+      syncAllAlerts()
+    }
+
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    window.addEventListener('focus', handleWindowFocus)
+
     return () => {
+      window.clearInterval(intervalId)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+      window.removeEventListener('focus', handleWindowFocus)
       supabase.removeChannel(channel)
     }
-  }, [refreshDeliveryAlerts])
+  }, [syncAllAlerts, refreshDeliveryAlert, refreshWorkOrderAlerts])
 
-  const handleDeliveryAlertClick = async (e) => {
-    if (e) e.stopPropagation()
-
-    console.log('[header.jsx] 입·출고 알림 배너 클릭:', {
-      hasNavigateFn: typeof onNavigateDeliveryHistory === 'function',
-      displayName,
-      isAckController,
-    })
-
+  const handleDeliveryBannerClick = async () => {
+    const currentName = (user?.full_name || user?.name || user?.username || '').trim()
+    if (deliveryAlert && currentName === ACK_CONTROLLER_USER) {
+      try {
+        await supabase
+          .from('delivery_alert_state')
+          .upsert(
+            {
+              id: 1,
+              acked_at: deliveryAlert.latestAt || new Date().toISOString(),
+              acked_by: currentName,
+              updated_at: new Date().toISOString()
+            },
+            { onConflict: 'id' }
+          )
+        setDeliveryAlert(null)
+      } catch (err) {
+        console.error('입출고 알림 확인 처리 실패:', err)
+      }
+    }
     if (typeof onNavigateDeliveryHistory === 'function') {
       onNavigateDeliveryHistory()
-    } else {
-      console.warn('[header.jsx] onNavigateDeliveryHistory prop이 전달되지 않았습니다.')
-    }
-
-    // '이현희'가 클릭했을 때만 DB 기준 시각을 갱신해 전체 사용자 알림 해제
-    if (!isAckController || !deliveryAlert) {
-      return
-    }
-
-    const nextAckTime = Math.max(Date.now(), deliveryAlert.latestTime || 0)
-    const nextAckIso = new Date(nextAckTime).toISOString()
-    const nowIso = new Date().toISOString()
-
-    setDeliveryAlert(null)
-
-    try {
-      const { error } = await supabase.from('delivery_alert_state').upsert(
-        {
-          id: ALERT_STATE_ROW_ID,
-          acked_at: nextAckIso,
-          updated_by: displayName.trim(),
-          updated_at: nowIso,
-        },
-        { onConflict: 'id' }
-      )
-
-      if (error) {
-        console.error('입·출고 알림 확인 상태 저장 실패:', error)
-        refreshDeliveryAlerts()
-      }
-    } catch (err) {
-      console.error('입·출고 알림 확인 상태 저장 중 오류:', err)
-      refreshDeliveryAlerts()
     }
   }
 
-  const visibleAlerts = purchaseAlerts.filter((req) => {
-    if (req.status === 'requested' || req.status === 'purchased') {
-      return true
+  const handleWorkOrderBannerClick = () => {
+    refreshWorkOrderAlerts()
+    if (typeof onNavigateWorkOrders === 'function') {
+      onNavigateWorkOrders(null)
+    } else {
+      console.warn('[header.jsx] onNavigateWorkOrders prop이 전달되지 않았습니다.')
     }
-    if (req.status === 'received' && req.received_at) {
-      const receivedDate = new Date(req.received_at)
-      const nextDayMidnight = new Date(
-        receivedDate.getFullYear(),
-        receivedDate.getMonth(),
-        receivedDate.getDate() + 1,
-        0,
-        0,
-        0
-      )
-      return new Date() < nextDayMidnight
-    }
-    return false
-  })
+  }
 
-  const latestAlert = visibleAlerts.length > 0 ? visibleAlerts[0] : null
-
-  const deliveryMessage = deliveryAlert
-    ? deliveryAlert.count === 1
-      ? `새로운 입출고 이력이 기록 되었습니다. 1건의 입출고 기록이 있습니다. (${deliveryAlert.dateLabel})`
-      : `새로운 입출고 이력이 기록 되었습니다. 총 ${deliveryAlert.count}건의 입출고 기록이 있습니다. (${deliveryAlert.dateLabel})`
-    : null
+  const displayUserName = user?.full_name || user?.name || user?.author || user?.username || ''
+  const hasPurchaseAlert = Array.isArray(purchaseAlerts) && purchaseAlerts.length > 0
+  const hasDeliveryAlert = Boolean(deliveryAlert && deliveryAlert.count > 0)
+  const hasWorkOrderAlert = workOrderCount > 0
 
   return (
     <header
       style={{
-        width: '100%',
-        height: isMobileView ? '46px' : '60px',
-        backgroundColor: '#ffffff',
-        borderBottom: '1px solid #e2e8f0',
-        padding: isMobileView ? '0 12px' : '0 24px',
+        minHeight: isMobileView ? '52px' : '60px',
+        backgroundColor: '#FFFFFF',
+        borderBottom: '1px solid #E2E8F0',
         display: 'flex',
-        justifyContent: 'space-between',
         alignItems: 'center',
-        boxSizing: 'border-box',
-        zIndex: 10,
+        justifyContent: 'space-between',
+        padding: isMobileView ? '8px 12px' : '8px 24px',
+        gap: '12px',
+        flexWrap: 'wrap',
+        position: 'relative',
+        zIndex: 20,
+        boxSizing: 'border-box'
       }}
     >
-      {/* 좌측 영역: 로고 + 알림 배너 */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: isMobileView ? '10px' : '16px' }}>
-        <div
-          style={{
-            fontSize: isMobileView ? '13px' : '18px',
-            fontWeight: '800',
-            color: '#0f172a',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-          }}
-        >
-          <span style={{ color: '#2563EB' }}>MACE</span> {isMobileView ? '대시보드' : 'DESK 대시보드'}
-        </div>
-
-        {/* 구매요청 알림 배너 */}
-        {latestAlert && !isMobileView && (
-          <div
-            onClick={onNavigatePurchase}
-            title="클릭하여 구매요청 페이지로 이동"
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: '8px',
+          flexWrap: 'wrap',
+          flex: 1,
+          minWidth: 0
+        }}
+      >
+        {!isMobileView && (
+          <span
             style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              padding: '5px 12px',
-              borderRadius: '20px',
-              cursor: 'pointer',
-              fontSize: '12px',
-              fontWeight: '600',
-              backgroundColor:
-                latestAlert.status === 'requested'
-                  ? '#eff6ff'
-                  : latestAlert.status === 'purchased'
-                    ? '#fffbeb'
-                    : '#f0fdf4',
-              border:
-                latestAlert.status === 'requested'
-                  ? '1px solid #bfdbfe'
-                  : latestAlert.status === 'purchased'
-                    ? '1px solid #fde68a'
-                    : '1px solid #bbf7d0',
-              color:
-                latestAlert.status === 'requested'
-                  ? '#1d4ed8'
-                  : latestAlert.status === 'purchased'
-                    ? '#b45309'
-                    : '#15803d',
-              boxShadow: '0 1px 2px rgba(0,0,0,0.04)',
+              fontSize: '15px',
+              fontWeight: '700',
+              color: '#0F172A',
+              marginRight: '6px',
+              whiteSpace: 'nowrap'
             }}
           >
-            {latestAlert.status === 'requested' && (
-              <>
-                <span>🛒 신규 구매요청이 있습니다</span>
-                <span
-                  style={{
-                    backgroundColor: '#ef4444',
-                    color: '#ffffff',
-                    fontSize: '9px',
-                    fontWeight: '800',
-                    padding: '2px 5px',
-                    borderRadius: '8px',
-                  }}
-                >
-                  NEW
-                </span>
-              </>
-            )}
-            {latestAlert.status === 'purchased' && latestAlert.items?.length > 0 && (
-              <>
-                <span>🚚</span>
-                <span>
-                  <strong>
-                    {latestAlert.items[0].item_name} ({latestAlert.items[0].quantity}
-                    {latestAlert.items[0].unit})
-                  </strong>
-                  {latestAlert.items.length > 1 ? ` 외 ${latestAlert.items.length - 1}건` : ''} 배송중!
-                </span>
-              </>
-            )}
-            {latestAlert.status === 'received' && latestAlert.items?.length > 0 && (
-              <>
-                <span>✅</span>
-                <span>
-                  <strong>
-                    {latestAlert.items[0].item_name} ({latestAlert.items[0].quantity}
-                    {latestAlert.items[0].unit})
-                  </strong>{' '}
-                  수령완료 ({latestAlert.recipient_name})
-                </span>
-              </>
-            )}
-          </div>
+            MACE DESK 대시보드
+          </span>
         )}
 
-        {/* 입·출고 이력 알림 배너 (전체 사용자 표시, 클릭 시 이력관리 이동, 이현희 클릭 시 전체 해제) */}
-        {deliveryAlert && !isMobileView && (
-          <div
-            role="button"
-            tabIndex={0}
-            onClick={handleDeliveryAlertClick}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') handleDeliveryAlertClick(e)
-            }}
-            title="클릭하여 출고증 이력관리 페이지로 이동"
+        {/* 1. 구매요청 알림 */}
+        {hasPurchaseAlert && (
+          <button
+            type="button"
+            onClick={() => typeof onNavigatePurchase === 'function' && onNavigatePurchase()}
             style={{
-              display: 'flex',
+              display: 'inline-flex',
               alignItems: 'center',
-              gap: '8px',
-              padding: '5px 12px',
-              borderRadius: '20px',
-              cursor: 'pointer',
+              gap: '6px',
+              padding: '5px 11px',
+              borderRadius: '999px',
+              border: '1px solid #BFDBFE',
+              backgroundColor: '#EFF6FF',
+              color: '#1D4ED8',
               fontSize: '12px',
-              fontWeight: '600',
-              backgroundColor: '#f0f9ff',
-              border: '1px solid #bae6fd',
-              color: '#0369a1',
-              boxShadow: '0 1px 2px rgba(0,0,0,0.04)',
-              position: 'relative',
-              zIndex: 20,
+              fontWeight: '700',
+              cursor: 'pointer',
+              whiteSpace: 'nowrap'
             }}
           >
-            <span>📦</span>
-            <span>{deliveryMessage}</span>
-            <span
+            <Bell size={13} />
+            <span>구매요청 {purchaseAlerts.length}건</span>
+          </button>
+        )}
+
+        {/* 2. 입·출고 이력 알림 */}
+        {hasDeliveryAlert && (
+          <button
+            type="button"
+            onClick={handleDeliveryBannerClick}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '5px 11px',
+              borderRadius: '999px',
+              border: '1px solid #BAE6FD',
+              backgroundColor: '#F0F9FF',
+              color: '#0369A1',
+              fontSize: '12px',
+              fontWeight: '700',
+              cursor: 'pointer',
+              whiteSpace: 'nowrap'
+            }}
+          >
+            <PackageCheck size={13} />
+            <span>
+              입·출고 이력 {deliveryAlert.count}건
+              {deliveryAlert.labelDate ? ` (${deliveryAlert.labelDate})` : ''}
+            </span>
+          </button>
+        )}
+
+        {/* 3. 미확인 업무지시서 알림 */}
+        {hasWorkOrderAlert && (
+          <button
+            type="button"
+            onClick={handleWorkOrderBannerClick}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '5px 11px',
+              borderRadius: '999px',
+              border: '1px solid #FDBA74',
+              backgroundColor: '#FFF7ED',
+              color: '#C2410C',
+              fontSize: '12px',
+              fontWeight: '700',
+              cursor: 'pointer',
+              whiteSpace: 'nowrap'
+            }}
+          >
+            <ClipboardList size={13} />
+            <span>업무지시서 미확인 {workOrderCount}건</span>
+          </button>
+        )}
+      </div>
+
+      {user && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexShrink: 0 }}>
+          <span style={{ fontSize: '12px', fontWeight: '600', color: '#334155', whiteSpace: 'nowrap' }}>
+            {displayUserName}
+          </span>
+          {typeof onLogout === 'function' && (
+            <button
+              type="button"
+              onClick={onLogout}
               style={{
-                backgroundColor: '#0284c7',
-                color: '#ffffff',
-                fontSize: '10px',
-                fontWeight: '800',
-                padding: '2px 6px',
-                borderRadius: '8px',
+                padding: '5px 10px',
+                borderRadius: '7px',
+                border: '1px solid #CBD5E1',
+                backgroundColor: '#FFFFFF',
+                color: '#475569',
+                fontSize: '12px',
+                fontWeight: '600',
+                cursor: 'pointer',
+                whiteSpace: 'nowrap'
               }}
             >
-              {deliveryAlert.count}건
-            </span>
-          </div>
-        )}
-      </div>
-
-      {/* 우측 사용자 이름 및 로그아웃 */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: isMobileView ? '8px' : '16px' }}>
-        <div style={{ fontSize: isMobileView ? '10px' : '13px', color: '#334155', fontWeight: '500' }}>
-          👤 <strong style={{ fontSize: isMobileView ? '11px' : '13px' }}>{displayName}</strong>님
+              로그아웃
+            </button>
+          )}
         </div>
-        <button
-          onClick={onLogout}
-          style={{
-            padding: isMobileView ? '4px 8px' : '6px 12px',
-            background: '#f1f5f9',
-            color: '#475569',
-            border: '1px solid #cbd5e1',
-            borderRadius: '6px',
-            cursor: 'pointer',
-            fontWeight: '600',
-            fontSize: isMobileView ? '10px' : '12px',
-          }}
-        >
-          로그아웃
-        </button>
-      </div>
+      )}
     </header>
   )
 }
