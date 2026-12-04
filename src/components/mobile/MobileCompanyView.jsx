@@ -281,13 +281,12 @@ export default function MobileCompanyView({
 
     setUploading(true)
     try {
-      let currentSigUrl = signatureDataUrl
       try {
         if (sigCanvas.current && typeof sigCanvas.current.isEmpty === 'function') {
-          currentSigUrl = sigCanvas.current.isEmpty()
+          const nextSigUrl = sigCanvas.current.isEmpty()
             ? ''
             : sigCanvas.current.toDataURL('image/png')
-          setSignatureDataUrl(currentSigUrl)
+          setSignatureDataUrl(nextSigUrl)
         }
       } catch (sigErr) {}
 
@@ -754,9 +753,9 @@ export default function MobileCompanyView({
                   flexShrink: 0,
                 }}
               >
-                {currentSigUrl || signatureDataUrl ? (
+                {signatureDataUrl ? (
                   <img
-                    src={currentSigUrl || signatureDataUrl}
+                    src={signatureDataUrl}
                     alt="고객 서명"
                     style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
                   />
