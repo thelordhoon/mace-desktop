@@ -258,6 +258,11 @@ export default function InventoryLedgerTab({ partsList, refreshParts }) {
     return clean
   }
 
+  const resolvePrinterAuthor = (mv) => {
+    const cleanAuthor = mv?.author ? String(mv.author).trim() : ''
+    return cleanAuthor || '프린터 관리'
+  }
+
   const buildPrinterLedgerRows = (
     printerUnits = [],
     printerMovements = [],
@@ -338,8 +343,8 @@ export default function InventoryLedgerTab({ partsList, refreshParts }) {
             date: dateStr,
             badge: `S/N ${sn}`,
             summary: `[${modelName}] S/N: ${sn} (1대)`,
-            note: mv.note || u.memo || '',
-            author: '프린터 관리',
+            note: cleanNoteText(mv.note || u.memo || ''),
+            author: resolvePrinterAuthor(mv),
             unitPrice: rawPrice !== null && !Number.isNaN(rawPrice) ? rawPrice : null,
           }
         })
@@ -361,8 +366,8 @@ export default function InventoryLedgerTab({ partsList, refreshParts }) {
             date: dateStr,
             badge: `${typeLabel} · ${destLabel}`,
             summary: `[${modelName}] S/N: ${sn} (1대)`,
-            note: mv.note || '',
-            author: '프린터 관리',
+            note: cleanNoteText(mv.note || ''),
+            author: resolvePrinterAuthor(mv),
             unitPrice: null,
           }
         })
