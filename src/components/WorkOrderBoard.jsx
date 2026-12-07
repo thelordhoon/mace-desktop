@@ -1352,6 +1352,57 @@ export default function WorkOrderBoard({
 
   const renderOrderCard = (order) => {
     const normalized = normalizeStatus(order.status)
+
+    if (normalized === '완료') {
+      return (
+        <div
+          key={order.id}
+          onClick={() => {
+            if (!manageMode) handleSelectOrder(order)
+          }}
+          style={{
+            position: 'relative',
+            borderRadius: '10px',
+            padding: '10px 14px',
+            backgroundColor: '#f0fdf4',
+            border: manageMode ? '1px solid #fca5a5' : '1px solid #86efac',
+            borderLeft: manageMode ? '1px solid #fca5a5' : '4px solid #16a34a',
+            boxShadow: '0 1px 2px rgba(21, 128, 61, 0.06)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '8px',
+            cursor: 'pointer',
+            transition: 'background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease'
+          }}
+        >
+          <span
+            style={{
+              fontSize: '14px',
+              fontWeight: '700',
+              color: '#0f172a',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap'
+            }}
+          >
+            {order.title}
+          </span>
+          {manageMode && (
+            <button
+              type="button"
+              disabled={deletingId === order.id}
+              onClick={(e) => handleDeleteOrder(e, order)}
+              title="프로젝트 완전 삭제"
+              style={styles.deleteBadgeBtn}
+            >
+              <X size={14} />
+            </button>
+          )}
+        </div>
+      )
+    }
+
     const cardDeliveryDate = getSpecValue(order, 'delivery_date')
     const cardSerials = getSerialList(order)
     const ackBy = getSpecValue(order, 'acknowledged_by')
