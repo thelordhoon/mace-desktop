@@ -4,69 +4,14 @@ import { Bell, PackageCheck, ClipboardList, Phone, Pencil, Plus, Trash2, X, Chec
 
 const ACK_CONTROLLER_USER = '이현희'
 const POLL_INTERVAL_MS = 5000
-const DIRECTORY_STORAGE_KEY = 'mace_desk_internal_contacts_v1'
+const CONTACTS_TABLE = 'internal_contacts'
 
-const DEFAULT_CONTACTS = [
-  {
-    id: 'contact-1',
-    department: '기술부',
-    name: '배진철',
-    phone: '',
-    ext: '',
-    email: ''
-  },
-  {
-    id: 'contact-2',
-    department: '기술부',
-    name: '진희찬',
-    phone: '',
-    ext: '',
-    email: ''
-  },
-  {
-    id: 'contact-3',
-    department: '기술부',
-    name: '국민석',
-    phone: '',
-    ext: '',
-    email: ''
-  },
-  {
-    id: 'contact-4',
-    department: '영업부',
-    name: '서주섭',
-    phone: '',
-    ext: '',
-    email: ''
-  },
-  {
-    id: 'contact-5',
-    department: '관리부',
-    name: '이현희',
-    phone: '',
-    ext: '',
-    email: ''
-  },
-  {
-    id: 'contact-6',
-    department: '관리부',
-    name: '김우연',
-    phone: '',
-    ext: '',
-    email: ''
-  }
-]
-
-function loadStoredContacts() {
-  try {
-    const raw = window.localStorage.getItem(DIRECTORY_STORAGE_KEY)
-    if (!raw) return DEFAULT_CONTACTS
-    const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : DEFAULT_CONTACTS
-  } catch (err) {
-    console.error('사내 연락처 불러오기 실패:', err)
-    return DEFAULT_CONTACTS
-  }
+const EMPTY_DRAFT = {
+  department: '',
+  name: '',
+  phone: '',
+  ext: '',
+  email: ''
 }
 
 export default function Header({
@@ -85,30 +30,46 @@ export default function Header({
   )
 
   const [isDirectoryOpen, setIsDirectoryOpen] = useState(false)
-  const [contacts, setContacts] = useState(loadStoredContacts)
+  const [contacts, setContacts] = useState([])
+  const [contactsLoading, setContactsLoading] = useState(false)
+  const [isSavingContact, setIsSavingContact] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [editingId, setEditingId] = useState(null)
-  const [editDraft, setEditDraft] = useState({
-    department: '',
-    name: '',
-    phone: '',
-    ext: '',
-    email: ''
-  })
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(DIRECTORY_STORAGE_KEY, JSON.stringify(contacts))
-    } catch (err) {
-      console.error('사내 연락처 저장 실패:', err)
-    }
-  }, [contacts])
+  const [editDraft, setEditDraft] = useState(EMPTY_DRAFT)
 
   useEffect(() => {
     if (typeof unreadWorkOrderCount === 'number') {
       setWorkOrderCount(unreadWorkOrderCount)
     }
   }, [unreadWorkOrderCount])
+
+  const fetchContacts = useCallback(async () => {
+    setContactsLoading(true)
+    try {
+      const { data, error } = await supabase
+        .from(CONTACTS_TABLE)
+        .select('id, department, name, phone, ext, email, sort_order, created_at')
+        .order('sort_order', { ascending: true })
+        .order('id', { ascending: true })
+
+      if (error) {
+        console.error('사내 연락처 조회 실패:', error)
+        return
+      }
+
+      setContacts(Array.isArray(data) ? data : [])
+    } catch (err) {
+      console.error('사내 연락처 조회 중 오류:', err)
+    } finally {
+      setContactsLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (isDirectoryOpen) {
+      fetchContacts()
+    }
+  }, [isDirectoryOpen, fetchContacts])
 
   const refreshWorkOrderAlerts = useCallback(async () => {
     try {
@@ -315,68 +276,135 @@ export default function Header({
   }
 
   const cancelEditContact = () => {
+    setContacts((prev) => prev.filter((row) => !(row.id === editingId && row._isNew)))
     setEditingId(null)
-    setEditDraft({
-      department: '',
-      name: '',
-      phone: '',
-      ext: '',
-      email: ''
-    })
+    setEditDraft(EMPTY_DRAFT)
   }
 
-  const saveEditContact = (id) => {
-    const trimmedName = editDraft.name.trim()
+  const saveEditContact = async (item) => {
     const trimmedDept = editDraft.department.trim()
-    if (!trimmedName && !trimmedDept) return
+    const trimmedName = editDraft.name.trim()
+    const trimmedPhone = editDraft.phone.trim()
+    const trimmedExt = editDraft.ext.trim()
+    const trimmedEmail = editDraft.email.trim()
 
-    setContacts((prev) =>
-      prev.map((row) =>
-        row.id === id
-          ? {
-              ...row,
-              department: trimmedDept,
-              name: trimmedName,
-              phone: editDraft.phone.trim(),
-              ext: editDraft.ext.trim(),
-              email: editDraft.email.trim()
-            }
-          : row
-      )
-    )
-    cancelEditContact()
+    if (!trimmedDept && !trimmedName && !trimmedPhone && !trimmedExt && !trimmedEmail) {
+      window.alert('입력된 내용이 없습니다.')
+      return
+    }
+
+    setIsSavingContact(true)
+    try {
+      const payload = {
+        department: trimmedDept,
+        name: trimmedName,
+        phone: trimmedPhone,
+        ext: trimmedExt,
+        email: trimmedEmail,
+        updated_at: new Date().toISOString()
+      }
+
+      if (item._isNew) {
+        const maxOrder = contacts.reduce(
+          (max, row) => (typeof row.sort_order === 'number' && row.sort_order > max ? row.sort_order : max),
+          0
+        )
+        const { data, error } = await supabase
+          .from(CONTACTS_TABLE)
+          .insert([{ ...payload, sort_order: maxOrder + 10 }])
+          .select('id, department, name, phone, ext, email, sort_order, created_at')
+          .single()
+
+        if (error) {
+          console.error('사내 연락처 추가 실패:', error)
+          window.alert('연락처 추가에 실패했습니다.')
+          return
+        }
+
+        setContacts((prev) => prev.map((row) => (row.id === item.id ? data : row)))
+      } else {
+        const { data, error } = await supabase
+          .from(CONTACTS_TABLE)
+          .update(payload)
+          .eq('id', item.id)
+          .select('id, department, name, phone, ext, email, sort_order, created_at')
+          .single()
+
+        if (error) {
+          console.error('사내 연락처 수정 실패:', error)
+          window.alert('연락처 수정에 실패했습니다.')
+          return
+        }
+
+        setContacts((prev) => prev.map((row) => (row.id === item.id ? data : row)))
+      }
+
+      setEditingId(null)
+      setEditDraft(EMPTY_DRAFT)
+    } catch (err) {
+      console.error('사내 연락처 저장 중 오류:', err)
+      window.alert('연락처 저장 중 오류가 발생했습니다.')
+    } finally {
+      setIsSavingContact(false)
+    }
   }
 
   const addNewContact = () => {
-    const newId = `contact-${Date.now()}`
+    if (isSavingContact) return
+    const tempId = `temp-${Date.now()}`
     const newRow = {
-      id: newId,
+      id: tempId,
       department: '',
       name: '',
       phone: '',
       ext: '',
-      email: ''
+      email: '',
+      _isNew: true
     }
-    setContacts((prev) => [...prev, newRow])
-    setEditingId(newId)
-    setEditDraft({
-      department: '',
-      name: '',
-      phone: '',
-      ext: '',
-      email: ''
-    })
+    setContacts((prev) => [newRow, ...prev])
+    setEditingId(tempId)
+    setEditDraft(EMPTY_DRAFT)
   }
 
-  const deleteContact = (id) => {
-    if (editingId === id) {
-      cancelEditContact()
+  const deleteContact = async (item) => {
+    if (isSavingContact) return
+    if (item._isNew) {
+      setContacts((prev) => prev.filter((row) => row.id !== item.id))
+      if (editingId === item.id) {
+        setEditingId(null)
+        setEditDraft(EMPTY_DRAFT)
+      }
+      return
     }
-    setContacts((prev) => prev.filter((row) => row.id !== id))
+
+    const label = item.name || item.department || '해당 항목'
+    if (!window.confirm(`'${label}' 연락처를 삭제할까요?`)) return
+
+    setIsSavingContact(true)
+    try {
+      const { error } = await supabase.from(CONTACTS_TABLE).delete().eq('id', item.id)
+      if (error) {
+        console.error('사내 연락처 삭제 실패:', error)
+        window.alert('연락처 삭제에 실패했습니다.')
+        return
+      }
+      if (editingId === item.id) {
+        setEditingId(null)
+        setEditDraft(EMPTY_DRAFT)
+      }
+      setContacts((prev) => prev.filter((row) => row.id !== item.id))
+    } catch (err) {
+      console.error('사내 연락처 삭제 중 오류:', err)
+      window.alert('연락처 삭제 중 오류가 발생했습니다.')
+    } finally {
+      setIsSavingContact(false)
+    }
   }
 
   const closeDirectoryModal = () => {
-    cancelEditContact()
+    if (editingId) {
+      cancelEditContact()
+    }
     setSearchQuery('')
     setIsDirectoryOpen(false)
   }
@@ -384,8 +412,9 @@ export default function Header({
   const normalizedQuery = searchQuery.trim().toLowerCase()
   const filteredContacts = normalizedQuery
     ? contacts.filter((item) =>
-        [item.department, item.name, item.phone, item.ext, item.email]
-          .some((val) => String(val || '').toLowerCase().includes(normalizedQuery))
+        [item.department, item.name, item.phone, item.ext, item.email].some((val) =>
+          String(val || '').toLowerCase().includes(normalizedQuery)
+        )
       )
     : contacts
 
@@ -630,7 +659,7 @@ export default function Header({
                     borderRadius: '999px'
                   }}
                 >
-                  {contacts.length}명
+                  {contacts.filter((c) => !c._isNew).length}명
                 </span>
               </div>
 
@@ -638,6 +667,7 @@ export default function Header({
                 <button
                   type="button"
                   onClick={addNewContact}
+                  disabled={isSavingContact}
                   style={{
                     display: 'inline-flex',
                     alignItems: 'center',
@@ -649,7 +679,7 @@ export default function Header({
                     color: '#BE123C',
                     fontSize: '12px',
                     fontWeight: '700',
-                    cursor: 'pointer'
+                    cursor: isSavingContact ? 'not-allowed' : 'pointer'
                   }}
                 >
                   <Plus size={13} />
@@ -740,7 +770,21 @@ export default function Header({
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredContacts.length === 0 ? (
+                  {contactsLoading ? (
+                    <tr>
+                      <td
+                        colSpan={6}
+                        style={{
+                          padding: '28px 12px',
+                          textAlign: 'center',
+                          color: '#64748B',
+                          fontSize: '13px'
+                        }}
+                      >
+                        연락처를 불러오는 중...
+                      </td>
+                    </tr>
+                  ) : filteredContacts.length === 0 ? (
                     <tr>
                       <td
                         colSpan={6}
@@ -892,7 +936,8 @@ export default function Header({
                               >
                                 <button
                                   type="button"
-                                  onClick={() => saveEditContact(item.id)}
+                                  onClick={() => saveEditContact(item)}
+                                  disabled={isSavingContact}
                                   title="저장"
                                   style={{
                                     display: 'inline-flex',
@@ -905,7 +950,7 @@ export default function Header({
                                     color: '#15803D',
                                     fontSize: '11px',
                                     fontWeight: '700',
-                                    cursor: 'pointer'
+                                    cursor: isSavingContact ? 'not-allowed' : 'pointer'
                                   }}
                                 >
                                   <Check size={12} />
@@ -914,6 +959,7 @@ export default function Header({
                                 <button
                                   type="button"
                                   onClick={cancelEditContact}
+                                  disabled={isSavingContact}
                                   title="취소"
                                   style={{
                                     display: 'inline-flex',
@@ -924,7 +970,7 @@ export default function Header({
                                     backgroundColor: '#FFFFFF',
                                     color: '#64748B',
                                     fontSize: '11px',
-                                    cursor: 'pointer'
+                                    cursor: isSavingContact ? 'not-allowed' : 'pointer'
                                   }}
                                 >
                                   <X size={12} />
@@ -941,6 +987,7 @@ export default function Header({
                                 <button
                                   type="button"
                                   onClick={() => startEditContact(item)}
+                                  disabled={isSavingContact}
                                   style={{
                                     display: 'inline-flex',
                                     alignItems: 'center',
@@ -952,7 +999,7 @@ export default function Header({
                                     color: '#BE123C',
                                     fontSize: '11px',
                                     fontWeight: '600',
-                                    cursor: 'pointer'
+                                    cursor: isSavingContact ? 'not-allowed' : 'pointer'
                                   }}
                                 >
                                   <Pencil size={11} />
@@ -960,7 +1007,8 @@ export default function Header({
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => deleteContact(item.id)}
+                                  onClick={() => deleteContact(item)}
+                                  disabled={isSavingContact}
                                   title="삭제"
                                   style={{
                                     display: 'inline-flex',
@@ -970,7 +1018,7 @@ export default function Header({
                                     border: '1px solid #E2E8F0',
                                     backgroundColor: '#FFFFFF',
                                     color: '#94A3B8',
-                                    cursor: 'pointer'
+                                    cursor: isSavingContact ? 'not-allowed' : 'pointer'
                                   }}
                                 >
                                   <Trash2 size={11} />
