@@ -109,7 +109,7 @@ export default function Header({
             .limit(50),
           supabase
             .from('printer_movements')
-            .select('id, moved_at, movement_date')
+            .select('id, moved_at')
             .order('moved_at', { ascending: false })
             .limit(50)
         ])
@@ -140,7 +140,7 @@ export default function Header({
             source: 'pm',
             id: row.id,
             time: t,
-            dateStr: row.movement_date
+            dateStr: null
           })
         }
       }
@@ -231,8 +231,12 @@ export default function Header({
   }, [syncAllAlerts, refreshDeliveryAlert, refreshWorkOrderAlerts])
 
   const handleDeliveryBannerClick = async () => {
-    const currentName = (user?.full_name || user?.name || user?.username || '').trim()
-    if (deliveryAlert && currentName === ACK_CONTROLLER_USER) {
+    const currentName = String(
+      user?.full_name || user?.name || user?.username || ''
+    ).trim()
+    const isAckController = currentName.includes(ACK_CONTROLLER_USER)
+
+    if (deliveryAlert && isAckController) {
       const ackTimestamp = new Date().toISOString()
       try {
         const { error } = await supabase
@@ -241,7 +245,7 @@ export default function Header({
             {
               id: 1,
               acked_at: ackTimestamp,
-              acked_by: currentName,
+              updated_by: currentName || ACK_CONTROLLER_USER,
               updated_at: ackTimestamp
             },
             { onConflict: 'id' }
@@ -249,12 +253,14 @@ export default function Header({
 
         if (error) {
           console.error('입출고 알림 확인 처리 DB 반영 실패:', error)
+          window.alert(`알림 해제 저장 실패: ${error.message}`)
           return
         }
 
         setDeliveryAlert(null)
       } catch (err) {
         console.error('입출고 알림 확인 처리 실패:', err)
+        window.alert(`알림 해제 중 오류: ${err?.message || err}`)
         return
       }
     }
@@ -262,6 +268,7 @@ export default function Header({
       onNavigateDeliveryHistory()
     }
   }
+  
   const handleWorkOrderBannerClick = () => {
     refreshWorkOrderAlerts()
     if (typeof onNavigateWorkOrders === 'function') {
