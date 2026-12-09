@@ -14,6 +14,7 @@ import PurchaseRequest from './components/PurchaseRequest'
 import MobileCompanyView from './components/mobile/MobileCompanyView'
 import InventoryLedgerTab from './components/parts/InventoryLedgerTab'
 import WorkOrderBoard from './components/WorkOrderBoard'
+import TroubleShooting from './components/TroubleShooting'
 
 const POLL_INTERVAL_MS = 5000
 
@@ -213,6 +214,12 @@ export default function App() {
           >
             🏢 전체 업체 관리
           </button>
+          <button
+            onClick={() => setMobileSubView('troubleshooting')}
+            style={{ flex: 1, padding: '8px', borderRadius: '8px', border: 'none', backgroundColor: mobileSubView === 'troubleshooting' ? '#2563EB' : '#F1F5F9', color: mobileSubView === 'troubleshooting' ? '#fff' : '#475569', fontWeight: '700', fontSize: '13px', cursor: 'pointer' }}
+          >
+            🛠️ 매뉴얼
+          </button>
         </div>
 
         <div style={{ flex: 1, padding: '12px', boxSizing: 'border-box' }}>
@@ -226,6 +233,8 @@ export default function App() {
                 setMobileSubView('companies')
               }}
             />
+          ) : mobileSubView === 'troubleshooting' ? (
+            <TroubleShooting user={user} isMobileView={true} />
           ) : (
             <MobileCompanyView
               user={user}
@@ -282,6 +291,7 @@ export default function App() {
           {currentMenu === 'parts' && <PartManagement user={user} />}
           {currentMenu === 'estimate' && <EstimateForm user={user} />}
           {currentMenu === 'service_management' && <ServiceManagement user={user} />}
+          {currentMenu === 'troubleshooting' && <TroubleShooting user={user} isMobileView={false} />}
           {currentMenu === 'delivery_history' && <DeliveryHistory partsList={partsList} user={user} />}
           {currentMenu === 'users' && isAdmin && <UserManagement />}
           {currentMenu === 'purchase_request' && <PurchaseRequest user={user} isAdmin={isAdmin} onUpdateRequests={fetchPurchaseAlerts} />}

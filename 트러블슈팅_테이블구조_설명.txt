@@ -1,0 +1,40 @@
+1. 테이블 구조 요약 (PostgreSQL / Supabase)
+ts_entries (트러블슈팅 마스터)
+
+현상(symptom)과 에러 코드(error_code)를 통합 관리합니다.
+
+주요 컬럼: id, entry_type, code_display, code_sort_num, title, category, severity(lock/warn/info), severity_label, manual_raw(PDF 원문), manual_ref, field_note(현장 메모/주의사항), needs_review(조치 누락·보완 필요 여부), is_active, created_at, updated_at
+
+ts_causes (원인 목록 · 1:N)
+
+항목별 원인을 순서(sort_order)와 출처(origin: manual / field)로 관리합니다.
+
+ts_actions (해결방안 / 조치 체크리스트 · 1:N)
+
+항목별 조치 순서를 관리하며, 원문 조치와 현장에서 보완한 현장 조치를 origin으로 구분할 수 있습니다.
+
+ts_photos (현장 참고 사진 · 1:N)
+
+항목별 참고 사진 제목, 설명, 이미지 URL, 스토리지 경로(storage_path)를 연결합니다.
+
+ts_related_codes (현상 ↔ 연관 에러 코드 · 1:N)
+
+현상 항목과 연관된 에러 코드(error_code_text) 및 비고를 연결합니다.
+
+2. 현재 적재된 데이터 현황 (Trouble shooting.pdf Rev. 1.5, p.27~40)
+현상별 점검 (entry_type = 'symptom'): 13건 적재 완료(원인·조치·연관 코드 포함, CSV 검증 완료)
+
+에러 코드 (entry_type = 'error_code'): 110건 구간별 SQL 작성 완료(총 123건 구성)
+
+1구간(19건): 통신·시스템 및 초기 코드(2~124, 1200~1203, 1211~1212, 1216, 1219, 11015, 12000, 12116)
+
+2구간(38건): 작업·폰트·데이터(1000~1224, 2015, 10006~10009, 11035, 11050, 12020~12050)
+
+3구간(16건): 잉크·유압·점도 및 1210/1218(1210, 1218, 1300~1315)
+
+4구간(25건): 헤드·분사·센서·노즐(5000~5061, 11000~11045, 12100, 12105)
+
+5구간(12건): 소모품·TAG·서비스 주기(10201~10202, 12107~12114, 21310~21311)
+
+3. 새 채팅에서 이어갈 때 쓸 한 줄 안내
+"ts_entries, ts_causes, ts_actions, ts_photos, ts_related_codes 테이블에 Trouble shooting.pdf(Rev. 1.5, p.27~40) 현상 13건과 에러 코드 110건(총 123건)을 넣었어. 이어서 [원하는 작업: 예) 대시보드 메뉴 연동 / 항목 추가·수정 기능 / 현장 조치 보완]을 진행하자."
