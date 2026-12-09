@@ -606,6 +606,7 @@ function createInitialPrepForms(order) {
   const defaultDate = new Date().toISOString().slice(0, 10)
   const defaultInk = getSpecValue(order, 'ink_no') || DEFAULT_INK_NO
   const defaultSolvent = getSpecValue(order, 'solvent_no') || DEFAULT_SOLVENT_NO
+  const defaultSoftware = getSpecValue(order, 'printer_software') || ''
   const defaultAcc = getSpecValue(order, 'accessories') || ''
 
   const result = {}
@@ -615,6 +616,8 @@ function createInitialPrepForms(order) {
       setting_date: prev.setting_date || defaultDate,
       setting_ink: prev.setting_ink !== undefined ? prev.setting_ink : defaultInk,
       diluent: prev.diluent !== undefined ? prev.diluent : defaultSolvent,
+      printer_software:
+        prev.printer_software !== undefined ? prev.printer_software : defaultSoftware,
       accessories: prev.accessories !== undefined ? prev.accessories : defaultAcc,
       leak_status: prev.leak_status || '없음',
       position_status: prev.position_status || '정상',
@@ -802,7 +805,6 @@ export default function WorkOrderBoard({
     setLoadingLogs(false)
   }
 
-  // 확인 처리 공용 함수: 확인한 사람이 담당자(assigned_to)가 되고 '미확인' -> '진행중' 전환
   const acknowledgeWorkOrder = async (order, ackBy = authorName) => {
     if (!order) return
     const currentStatus = normalizeStatus(order.status)
@@ -1352,6 +1354,8 @@ export default function WorkOrderBoard({
 
   const renderOrderCard = (order) => {
     const normalized = normalizeStatus(order.status)
+    const cardDeliveryDate = getSpecValue(order, 'delivery_date')
+    const showDeliveryDate = order.category === '장비출고준비' && cardDeliveryDate
 
     if (normalized === '완료') {
       return (
@@ -1376,34 +1380,80 @@ export default function WorkOrderBoard({
             transition: 'background-color 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease'
           }}
         >
-          <span
+          <div
             style={{
-              fontSize: '14px',
-              fontWeight: '700',
-              color: '#0f172a',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap'
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              minWidth: 0,
+              flex: 1
             }}
           >
-            {order.title}
-          </span>
-          {manageMode && (
-            <button
-              type="button"
-              disabled={deletingId === order.id}
-              onClick={(e) => handleDeleteOrder(e, order)}
-              title="프로젝트 완전 삭제"
-              style={styles.deleteBadgeBtn}
+            <span
+              style={{
+                fontSize: '11px',
+                fontWeight: '700',
+                color: '#15803d',
+                backgroundColor: '#dcfce7',
+                border: '1px solid #86efac',
+                padding: '2px 7px',
+                borderRadius: '6px',
+                flexShrink: 0,
+                whiteSpace: 'nowrap'
+              }}
             >
-              <X size={14} />
-            </button>
-          )}
+              {order.category || '기타'}
+            </span>
+            <span
+              style={{
+                fontSize: '14px',
+                fontWeight: '700',
+                color: '#0f172a',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap'
+              }}
+            >
+              {order.title}
+            </span>
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              flexShrink: 0
+            }}
+          >
+            {showDeliveryDate && (
+              <span
+                style={{
+                  fontSize: '12px',
+                  fontWeight: '600',
+                  color: '#166534',
+                  whiteSpace: 'nowrap'
+                }}
+              >
+                납품예정 {cardDeliveryDate}
+              </span>
+            )}
+            {manageMode && (
+              <button
+                type="button"
+                disabled={deletingId === order.id}
+                onClick={(e) => handleDeleteOrder(e, order)}
+                title="프로젝트 완전 삭제"
+                style={styles.deleteBadgeBtn}
+              >
+                <X size={14} />
+              </button>
+            )}
+          </div>
         </div>
       )
     }
 
-    const cardDeliveryDate = getSpecValue(order, 'delivery_date')
     const cardSerials = getSerialList(order)
     const ackBy = getSpecValue(order, 'acknowledged_by')
     const ackAt = getSpecValue(order, 'acknowledged_at')
@@ -1834,6 +1884,17 @@ export default function WorkOrderBoard({
                           style={styles.input}
                         />
                       </div>
+                    </div>
+
+                    <div style={styles.formGroup}>
+                      <label style={styles.label}>프린터 소프트웨어</label>
+                      <input
+                        type="text"
+                        value={entry.printer_software || ''}
+                        onChange={(e) => handlePrepFieldChange(sn, 'printer_software', e.target.value)}
+                        placeholder="프린터 소프트웨어 버전 또는 빌드 정보 입력"
+                        style={styles.input}
+                      />
                     </div>
 
                     <div style={styles.formGroup}>
