@@ -6,6 +6,10 @@ export default function PurchaseRequest({ user, isAdmin, onUpdateRequests }) {
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
 
+  // 품목별 비고 입력값 및 저장 중 상태 관리 (key: item.id)
+  const [remarkDrafts, setRemarkDrafts] = useState({})
+  const [savingRemarkId, setSavingRemarkId] = useState(null)
+
   // 💡 로그인한 사용자 이름을 자동으로 가져오기 (기본값: 배진철)
   const currentUserName = user?.author || user?.full_name || user?.username || '배진철'
 
@@ -29,6 +33,7 @@ export default function PurchaseRequest({ user, isAdmin, onUpdateRequests }) {
 
       if (!reqData || reqData.length === 0) {
         setRequests([])
+        setRemarkDrafts({})
         setLoading(false)
         if (onUpdateRequests) onUpdateRequests([])
         return
@@ -42,9 +47,19 @@ export default function PurchaseRequest({ user, isAdmin, onUpdateRequests }) {
 
       if (itemError) throw itemError
 
+      const sortedItems = [...(itemData || [])].sort((a, b) => (a.id ?? 0) - (b.id ?? 0))
+
+      const drafts = {}
+      sortedItems.forEach(item => {
+        if (item.id !== undefined && item.id !== null) {
+          drafts[item.id] = item.remark || ''
+        }
+      })
+      setRemarkDrafts(drafts)
+
       const combined = reqData.map(req => ({
         ...req,
-        items: itemData.filter(item => item.request_id === req.id)
+        items: sortedItems.filter(item => item.request_id === req.id)
       }))
 
       setRequests(combined)
@@ -53,6 +68,63 @@ export default function PurchaseRequest({ user, isAdmin, onUpdateRequests }) {
       console.error('구매요청 조회 오류:', error.message)
     } finally {
       setLoading(false)
+    }
+  }
+
+  const handleRemarkChange = (itemId, value) => {
+    setRemarkDrafts(prev => ({
+      ...prev,
+      [itemId]: value
+    }))
+  }
+
+  const handleSaveRemark = async (item) => {
+    if (!item?.id || savingRemarkId === item.id) return
+
+    const trimmedRemark = (remarkDrafts[item.id] ?? '').trim()
+    const nextRemark = trimmedRemark === '' ? null : trimmedRemark
+
+    setSavingRemarkId(item.id)
+    try {
+      const now = new Date().toISOString()
+      const { error } = await supabase
+        .from('purchase_request_items')
+        .update({
+          remark: nextRemark,
+          remark_updated_by: currentUserName,
+          remark_updated_at: now
+        })
+        .eq('id', item.id)
+
+      if (error) throw error
+
+      setRequests(prev => {
+        const updated = prev.map(req => ({
+          ...req,
+          items: req.items.map(target =>
+            target.id === item.id
+              ? {
+                  ...target,
+                  remark: nextRemark,
+                  remark_updated_by: currentUserName,
+                  remark_updated_at: now
+                }
+              : target
+          )
+        }))
+        if (onUpdateRequests) onUpdateRequests(updated)
+        return updated
+      })
+
+      setRemarkDrafts(prev => ({
+        ...prev,
+        [item.id]: nextRemark || ''
+      }))
+    } catch (error) {
+      console.error('비고 저장 오류:', error.message)
+      alert('비고 저장 중 오류가 발생했습니다: ' + error.message)
+    } finally {
+      setSavingRemarkId(null)
     }
   }
 
@@ -427,15 +499,16 @@ export default function PurchaseRequest({ user, isAdmin, onUpdateRequests }) {
 
                   {/* 품목 테이블 (고정 너비 tableLayout 적용으로 정렬 라인 일치) */}
                   <div style={{ overflowX: 'auto' }}>
-                    <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13px', tableLayout: 'fixed' }}>
+                    <table style={{ width: '100%', minWidth: '920px', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13px', tableLayout: 'fixed' }}>
                       <thead>
                         <tr style={{ borderBottom: '1px solid #e2e8f0', color: '#64748b', backgroundColor: '#ffffff' }}>
-                          <th style={{ padding: '10px 16px', fontWeight: '600', width: '25%' }}>품목명</th>
-                          <th style={{ padding: '10px 16px', fontWeight: '600', width: '10%' }}>수량</th>
-                          <th style={{ padding: '10px 16px', fontWeight: '600', width: '12%' }}>단가</th>
-                          <th style={{ padding: '10px 16px', fontWeight: '600', width: '13%' }}>금액</th>
-                          <th style={{ padding: '10px 16px', fontWeight: '600', width: '20%' }}>사용처 (구입 목적)</th>
-                          <th style={{ padding: '10px 16px', fontWeight: '600', width: '20%' }}>구매처 링크</th>
+                          <th style={{ padding: '10px 14px', fontWeight: '600', width: '18%' }}>품목명</th>
+                          <th style={{ padding: '10px 12px', fontWeight: '600', width: '8%' }}>수량</th>
+                          <th style={{ padding: '10px 12px', fontWeight: '600', width: '10%' }}>단가</th>
+                          <th style={{ padding: '10px 12px', fontWeight: '600', width: '11%' }}>금액</th>
+                          <th style={{ padding: '10px 12px', fontWeight: '600', width: '15%' }}>사용처 (구입 목적)</th>
+                          <th style={{ padding: '10px 12px', fontWeight: '600', width: '15%' }}>구매처 링크</th>
+                          <th style={{ padding: '10px 14px', fontWeight: '600', width: '23%' }}>비고 (전달사항)</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -445,16 +518,20 @@ export default function PurchaseRequest({ user, isAdmin, onUpdateRequests }) {
                             ? (item.site_url.startsWith('http') ? item.site_url : `https://${item.site_url}`) 
                             : null
 
+                          const currentDraft = remarkDrafts[item.id] ?? (item.remark || '')
+                          const isDirty = currentDraft.trim() !== (item.remark || '').trim()
+                          const isSaving = savingRemarkId === item.id
+
                           return (
-                            <tr key={idx} style={{ borderBottom: idx < req.items.length - 1 ? '1px solid #f1f5f9' : 'none' }}>
-                              <td style={{ padding: '12px 16px', color: '#1e293b', fontWeight: '600', wordBreak: 'break-all' }}>{item.item_name}</td>
-                              <td style={{ padding: '12px 16px', color: '#475569' }}>{item.quantity} {item.unit}</td>
-                              <td style={{ padding: '12px 16px', color: '#475569' }}>{item.unit_price ? `${item.unit_price.toLocaleString()}원` : '0원'}</td>
-                              <td style={{ padding: '12px 16px', color: '#1e293b', fontWeight: '600' }}>{itemTotal ? `${itemTotal.toLocaleString()}원` : '0원'}</td>
-                              <td style={{ padding: '12px 16px', color: '#334155', wordBreak: 'break-all' }}>{item.specification || '-'}</td>
-                              <td style={{ padding: '12px 16px', wordBreak: 'break-all' }}>
+                            <tr key={item.id ?? idx} style={{ borderBottom: idx < req.items.length - 1 ? '1px solid #f1f5f9' : 'none' }}>
+                              <td style={{ padding: '12px 14px', color: '#1e293b', fontWeight: '600', wordBreak: 'break-all' }}>{item.item_name}</td>
+                              <td style={{ padding: '12px 12px', color: '#475569' }}>{item.quantity} {item.unit}</td>
+                              <td style={{ padding: '12px 12px', color: '#475569' }}>{item.unit_price ? `${item.unit_price.toLocaleString()}원` : '0원'}</td>
+                              <td style={{ padding: '12px 12px', color: '#1e293b', fontWeight: '600' }}>{itemTotal ? `${itemTotal.toLocaleString()}원` : '0원'}</td>
+                              <td style={{ padding: '12px 12px', color: '#334155', wordBreak: 'break-all' }}>{item.specification || '-'}</td>
+                              <td style={{ padding: '12px 12px', wordBreak: 'break-all' }}>
                                 {validUrl ? (
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                                     <span style={{ color: '#64748b', fontSize: '12px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1 }}>
                                       {item.site_url}
                                     </span>
@@ -470,6 +547,58 @@ export default function PurchaseRequest({ user, isAdmin, onUpdateRequests }) {
                                 ) : (
                                   <span style={{ color: '#94a3b8', fontSize: '12px' }}>등록된 링크 없음</span>
                                 )}
+                              </td>
+                              <td style={{ padding: '10px 14px' }}>
+                                <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                    <input
+                                      type="text"
+                                      placeholder="구매 확인/전달사항 입력"
+                                      value={currentDraft}
+                                      onChange={(e) => handleRemarkChange(item.id, e.target.value)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                          e.preventDefault()
+                                          handleSaveRemark(item)
+                                        }
+                                      }}
+                                      style={{
+                                        flex: 1,
+                                        minWidth: 0,
+                                        padding: '6px 8px',
+                                        border: isDirty ? '1px solid #2563eb' : '1px solid #cbd5e1',
+                                        borderRadius: '6px',
+                                        fontSize: '12px',
+                                        backgroundColor: isDirty ? '#eff6ff' : '#ffffff',
+                                        boxSizing: 'border-box'
+                                      }}
+                                    />
+                                    <button
+                                      type="button"
+                                      disabled={isSaving || !isDirty}
+                                      onClick={() => handleSaveRemark(item)}
+                                      style={{
+                                        padding: '6px 10px',
+                                        backgroundColor: isSaving ? '#94a3b8' : isDirty ? '#2563eb' : '#f1f5f9',
+                                        color: isSaving || isDirty ? '#ffffff' : '#64748b',
+                                        border: isDirty ? 'none' : '1px solid #cbd5e1',
+                                        borderRadius: '6px',
+                                        fontSize: '11px',
+                                        fontWeight: '600',
+                                        cursor: isSaving || !isDirty ? 'default' : 'pointer',
+                                        whiteSpace: 'nowrap'
+                                      }}
+                                    >
+                                      {isSaving ? '저장중' : '저장'}
+                                    </button>
+                                  </div>
+                                  {item.remark && item.remark_updated_by && (
+                                    <span style={{ fontSize: '10px', color: '#64748b' }}>
+                                      작성: {item.remark_updated_by}
+                                      {item.remark_updated_at ? ` (${item.remark_updated_at.split('T')[0]})` : ''}
+                                    </span>
+                                  )}
+                                </div>
                               </td>
                             </tr>
                           )
