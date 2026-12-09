@@ -233,28 +233,35 @@ export default function Header({
   const handleDeliveryBannerClick = async () => {
     const currentName = (user?.full_name || user?.name || user?.username || '').trim()
     if (deliveryAlert && currentName === ACK_CONTROLLER_USER) {
+      const ackTimestamp = new Date().toISOString()
       try {
-        await supabase
+        const { error } = await supabase
           .from('delivery_alert_state')
           .upsert(
             {
               id: 1,
-              acked_at: deliveryAlert.latestAt || new Date().toISOString(),
+              acked_at: ackTimestamp,
               acked_by: currentName,
-              updated_at: new Date().toISOString()
+              updated_at: ackTimestamp
             },
             { onConflict: 'id' }
           )
+
+        if (error) {
+          console.error('입출고 알림 확인 처리 DB 반영 실패:', error)
+          return
+        }
+
         setDeliveryAlert(null)
       } catch (err) {
         console.error('입출고 알림 확인 처리 실패:', err)
+        return
       }
     }
     if (typeof onNavigateDeliveryHistory === 'function') {
       onNavigateDeliveryHistory()
     }
   }
-
   const handleWorkOrderBannerClick = () => {
     refreshWorkOrderAlerts()
     if (typeof onNavigateWorkOrders === 'function') {
