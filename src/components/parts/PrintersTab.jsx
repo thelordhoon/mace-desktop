@@ -108,6 +108,7 @@ export default function PrintersTab({ user, refreshParts, showAddForm, setShowAd
   const [models, setModels] = useState([])
   const [units, setUnits] = useState([])
   const [allMovements, setAllMovements] = useState([])
+  const [companyNames, setCompanyNames] = useState([])
   const [selectedUnitId, setSelectedUnitId] = useState(null)
   const [movements, setMovements] = useState([])
 
@@ -141,6 +142,7 @@ export default function PrintersTab({ user, refreshParts, showAddForm, setShowAd
   const [isVoucherOpen, setIsVoucherOpen] = useState(false)
   const [voucherSearch, setVoucherSearch] = useState('')
   const [selectedVoucherUnitIds, setSelectedVoucherUnitIds] = useState([])
+  const [isCompanyDropdownOpen, setIsCompanyDropdownOpen] = useState(false)
   const [voucherForm, setVoucherForm] = useState({
     movement_type: 'OUTBOUND_SALE', // OUTBOUND_SALE | OUTBOUND_DEMO
     outbound_date: new Date().toISOString().slice(0, 10),
@@ -194,6 +196,31 @@ export default function PrintersTab({ user, refreshParts, showAddForm, setShowAd
       setIsAddOpen(true)
     }
   }, [showAddForm])
+
+  const fetchCompanies = async () => {
+    try {
+      const { data, error } = await supabase
+        .from('companies')
+        .select('name')
+        .order('name', { ascending: true })
+
+      if (error) {
+        console.warn('업체 명단 조회 경고:', error)
+        return
+      }
+
+      const names = Array.from(
+        new Set(
+          (data || [])
+            .map((row) => String(row?.name || '').trim())
+            .filter(Boolean)
+        )
+      )
+      setCompanyNames(names)
+    } catch (err) {
+      console.warn('업체 명단 조회 중 오류:', err)
+    }
+  }
 
   const fetchPrinterData = async () => {
     setLoading(true)
@@ -325,6 +352,7 @@ export default function PrintersTab({ user, refreshParts, showAddForm, setShowAd
 
   useEffect(() => {
     fetchPrinterData()
+    fetchCompanies()
   }, [])
 
   useEffect(() => {
@@ -336,6 +364,12 @@ export default function PrintersTab({ user, refreshParts, showAddForm, setShowAd
       note: '',
     })
   }, [selectedUnitId])
+
+  const filteredCompanyNames = useMemo(() => {
+    const q = voucherForm.customer_name.trim().toLowerCase()
+    if (!q) return companyNames
+    return companyNames.filter((name) => name.toLowerCase().includes(q))
+  }, [companyNames, voucherForm.customer_name])
 
   // 개체별 이력 기반 재입고 구분 맵
   const movementReinboundMap = useMemo(() => {
@@ -498,6 +532,7 @@ export default function PrintersTab({ user, refreshParts, showAddForm, setShowAd
 
     setVoucherSearch('')
     setSelectedVoucherUnitIds(defaultIds)
+    setIsCompanyDropdownOpen(false)
     setVoucherForm({
       movement_type: 'OUTBOUND_SALE',
       outbound_date: new Date().toISOString().slice(0, 10),
@@ -506,6 +541,7 @@ export default function PrintersTab({ user, refreshParts, showAddForm, setShowAd
       note: '',
     })
     setErrorMsg('')
+    fetchCompanies()
     setIsVoucherOpen(true)
   }
 
@@ -639,6 +675,7 @@ export default function PrintersTab({ user, refreshParts, showAddForm, setShowAd
 
       const firstId = selectedTargets[0]?.id || selectedUnitId
       setIsVoucherOpen(false)
+      setIsCompanyDropdownOpen(false)
       setSelectedVoucherUnitIds([])
       setVoucherForm({
         movement_type: 'OUTBOUND_SALE',
@@ -2188,7 +2225,10 @@ export default function PrintersTab({ user, refreshParts, showAddForm, setShowAd
               </div>
               <button
                 type="button"
-                onClick={() => setIsVoucherOpen(false)}
+                onClick={() => {
+                  setIsCompanyDropdownOpen(false)
+                  setIsVoucherOpen(false)
+                }}
                 style={{
                   border: 'none',
                   background: 'none',
@@ -2237,24 +2277,76 @@ export default function PrintersTab({ user, refreshParts, showAddForm, setShowAd
                 />
               </div>
 
-              <div>
+              <div style={{ position: 'relative' }}>
                 <label style={labelStyle}>
                   {voucherForm.movement_type === 'OUTBOUND_DEMO' ? '대여처 *' : '납품처 *'}
                 </label>
                 <input
                   type="text"
+                  autoComplete="off"
                   placeholder={
                     voucherForm.movement_type === 'OUTBOUND_DEMO'
-                      ? '예: (주)OOO 대여현장'
-                      : '예: (주)대한패키징'
+                      ? '업체명 검색 또는 직접 입력'
+                      : '업체명 검색 또는 직접 입력'
                   }
                   value={voucherForm.customer_name}
-                  onChange={(e) =>
+                  onFocus={() => setIsCompanyDropdownOpen(true)}
+                  onBlur={() => {
+                    setTimeout(() => setIsCompanyDropdownOpen(false), 150)
+                  }}
+                  onChange={(e) => {
                     setVoucherForm((prev) => ({ ...prev, customer_name: e.target.value }))
-                  }
+                    setIsCompanyDropdownOpen(true)
+                  }}
                   style={inputStyle}
                   required
                 />
+
+                {isCompanyDropdownOpen && filteredCompanyNames.length > 0 && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: '100%',
+                      left: 0,
+                      right: 0,
+                      marginTop: '4px',
+                      backgroundColor: '#FFFFFF',
+                      border: '1px solid #CBD5E1',
+                      borderRadius: '10px',
+                      boxShadow: '0 10px 25px -5px rgba(15, 23, 42, 0.15)',
+                      maxHeight: '180px',
+                      overflowY: 'auto',
+                      zIndex: 1300,
+                    }}
+                  >
+                    {filteredCompanyNames.map((name) => (
+                      <button
+                        key={name}
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault()
+                          setVoucherForm((prev) => ({ ...prev, customer_name: name }))
+                          setIsCompanyDropdownOpen(false)
+                        }}
+                        style={{
+                          width: '100%',
+                          textAlign: 'left',
+                          padding: '8px 12px',
+                          border: 'none',
+                          borderBottom: '1px solid #F1F5F9',
+                          backgroundColor:
+                            voucherForm.customer_name === name ? '#EFF6FF' : '#FFFFFF',
+                          color: '#0F172A',
+                          fontSize: '12px',
+                          fontWeight: '600',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {name}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div>
@@ -2418,7 +2510,10 @@ export default function PrintersTab({ user, refreshParts, showAddForm, setShowAd
             >
               <button
                 type="button"
-                onClick={() => setIsVoucherOpen(false)}
+                onClick={() => {
+                  setIsCompanyDropdownOpen(false)
+                  setIsVoucherOpen(false)
+                }}
                 style={{
                   padding: '9px 14px',
                   borderRadius: '10px',
