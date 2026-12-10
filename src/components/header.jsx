@@ -28,6 +28,7 @@ export default function Header({
   const [workOrderCount, setWorkOrderCount] = useState(
     typeof unreadWorkOrderCount === 'number' ? unreadWorkOrderCount : 0
   )
+  const [unreceivedPurchaseCount, setUnreceivedPurchaseCount] = useState(null)
 
   const [isDirectoryOpen, setIsDirectoryOpen] = useState(false)
   const [contacts, setContacts] = useState([])
@@ -70,6 +71,23 @@ export default function Header({
       fetchContacts()
     }
   }, [isDirectoryOpen, fetchContacts])
+
+  const refreshPurchaseAlerts = useCallback(async () => {
+    try {
+      const { data, error } = await supabase
+        .from('purchase_requests')
+        .select('id, status')
+        .neq('status', 'received')
+
+      if (!error) {
+        setUnreceivedPurchaseCount(Array.isArray(data) ? data.length : 0)
+      } else {
+        console.error('구매요청 알림 집계 실패:', error)
+      }
+    } catch (err) {
+      console.error('구매요청 알림 집계 중 오류:', err)
+    }
+  }, [])
 
   const refreshWorkOrderAlerts = useCallback(async () => {
     try {
@@ -172,15 +190,21 @@ export default function Header({
   }, [])
 
   const syncAllAlerts = useCallback(() => {
+    refreshPurchaseAlerts()
     refreshDeliveryAlert()
     refreshWorkOrderAlerts()
-  }, [refreshDeliveryAlert, refreshWorkOrderAlerts])
+  }, [refreshPurchaseAlerts, refreshDeliveryAlert, refreshWorkOrderAlerts])
 
   useEffect(() => {
     syncAllAlerts()
 
     const channel = supabase
       .channel('header-all-alerts-realtime')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'purchase_requests' },
+        refreshPurchaseAlerts
+      )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'delivery_history' },
@@ -228,7 +252,7 @@ export default function Header({
       window.removeEventListener('focus', handleWindowFocus)
       supabase.removeChannel(channel)
     }
-  }, [syncAllAlerts, refreshDeliveryAlert, refreshWorkOrderAlerts])
+  }, [syncAllAlerts, refreshPurchaseAlerts, refreshDeliveryAlert, refreshWorkOrderAlerts])
 
   const handleDeliveryBannerClick = async () => {
     const currentName = String(
@@ -433,7 +457,12 @@ export default function Header({
     : contacts
 
   const displayUserName = user?.full_name || user?.name || user?.author || user?.username || ''
-  const hasPurchaseAlert = Array.isArray(purchaseAlerts) && purchaseAlerts.length > 0
+  const propPurchaseCount = Array.isArray(purchaseAlerts)
+    ? purchaseAlerts.filter((item) => item?.status !== 'received').length
+    : 0
+  const effectivePurchaseCount =
+    typeof unreceivedPurchaseCount === 'number' ? unreceivedPurchaseCount : propPurchaseCount
+  const hasPurchaseAlert = effectivePurchaseCount > 0
   const hasDeliveryAlert = Boolean(deliveryAlert && deliveryAlert.count > 0)
   const hasWorkOrderAlert = workOrderCount > 0
 
@@ -483,7 +512,10 @@ export default function Header({
           {hasPurchaseAlert && (
             <button
               type="button"
-              onClick={() => typeof onNavigatePurchase === 'function' && onNavigatePurchase()}
+              onClick={() => {
+                refreshPurchaseAlerts()
+                if (typeof onNavigatePurchase === 'function') onNavigatePurchase()
+              }}
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -500,7 +532,7 @@ export default function Header({
               }}
             >
               <Bell size={13} />
-              <span>구매요청 {purchaseAlerts.length}건</span>
+              <span>구매요청 {effectivePurchaseCount}건</span>
             </button>
           )}
 
