@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { supabase } from '../supabaseClient'
 import { Bell, PackageCheck, ClipboardList, Phone, Pencil, Plus, Trash2, X, Check } from 'lucide-react'
 
@@ -25,6 +25,7 @@ export default function Header({
   isMobileView = false
 }) {
   const [deliveryAlert, setDeliveryAlert] = useState(null)
+  const localAckedAtRef = useRef(null)
   const [workOrderCount, setWorkOrderCount] = useState(
     typeof unreadWorkOrderCount === 'number' ? unreadWorkOrderCount : 0
   )
@@ -116,7 +117,12 @@ export default function Header({
         console.error('delivery_alert_state 조회 실패:', stateError)
       }
 
-      const ackedAt = stateRow?.acked_at ? new Date(stateRow.acked_at) : null
+      const dbAckedAt = stateRow?.acked_at ? new Date(stateRow.acked_at) : null
+      const localAckedAt = localAckedAtRef.current ? new Date(localAckedAtRef.current) : null
+      const ackedAt =
+        dbAckedAt && localAckedAt
+          ? new Date(Math.max(dbAckedAt.getTime(), localAckedAt.getTime()))
+          : localAckedAt || dbAckedAt
 
       const [{ data: dhRows, error: dhError }, { data: pmRows, error: pmError }] =
         await Promise.all([
@@ -261,43 +267,28 @@ export default function Header({
     const isAckController = currentName.includes(ACK_CONTROLLER_USER)
 
     if (deliveryAlert && isAckController) {
-      const ackTimestamp = deliveryAlert.latestAt || new Date().toISOString()
-      const nowTimestamp = new Date().toISOString()
+      const ackTimestamp = new Date().toISOString()
+      localAckedAtRef.current = ackTimestamp
+      setDeliveryAlert(null)
+
       try {
-        let { error } = await supabase
+        const { error } = await supabase
           .from('delivery_alert_state')
           .upsert(
             {
               id: 1,
               acked_at: ackTimestamp,
               updated_by: currentName || ACK_CONTROLLER_USER,
-              updated_at: nowTimestamp
+              updated_at: ackTimestamp
             },
             { onConflict: 'id' }
           )
-
-        if (error && String(error.message || '').includes('updated_by')) {
-          const fallback = await supabase
-            .from('delivery_alert_state')
-            .upsert(
-              {
-                id: 1,
-                acked_at: ackTimestamp,
-                acked_by: currentName || ACK_CONTROLLER_USER,
-                updated_at: nowTimestamp
-              },
-              { onConflict: 'id' }
-            )
-          error = fallback.error
-        }
 
         if (error) {
           console.error('입출고 알림 확인 처리 DB 반영 실패:', error)
           window.alert(`알림 해제 저장 실패: ${error.message}`)
           return
         }
-
-        setDeliveryAlert(null)
       } catch (err) {
         console.error('입출고 알림 확인 처리 실패:', err)
         window.alert(`알림 해제 중 오류: ${err?.message || err}`)
