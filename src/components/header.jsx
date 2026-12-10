@@ -256,24 +256,40 @@ export default function Header({
 
   const handleDeliveryBannerClick = async () => {
     const currentName = String(
-      user?.full_name || user?.name || user?.username || ''
+      user?.full_name || user?.name || user?.author || user?.username || ''
     ).trim()
     const isAckController = currentName.includes(ACK_CONTROLLER_USER)
 
     if (deliveryAlert && isAckController) {
-      const ackTimestamp = new Date().toISOString()
+      const ackTimestamp = deliveryAlert.latestAt || new Date().toISOString()
+      const nowTimestamp = new Date().toISOString()
       try {
-        const { error } = await supabase
+        let { error } = await supabase
           .from('delivery_alert_state')
           .upsert(
             {
               id: 1,
               acked_at: ackTimestamp,
               updated_by: currentName || ACK_CONTROLLER_USER,
-              updated_at: ackTimestamp
+              updated_at: nowTimestamp
             },
             { onConflict: 'id' }
           )
+
+        if (error && String(error.message || '').includes('updated_by')) {
+          const fallback = await supabase
+            .from('delivery_alert_state')
+            .upsert(
+              {
+                id: 1,
+                acked_at: ackTimestamp,
+                acked_by: currentName || ACK_CONTROLLER_USER,
+                updated_at: nowTimestamp
+              },
+              { onConflict: 'id' }
+            )
+          error = fallback.error
+        }
 
         if (error) {
           console.error('입출고 알림 확인 처리 DB 반영 실패:', error)
