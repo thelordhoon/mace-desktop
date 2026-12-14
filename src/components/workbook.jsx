@@ -989,7 +989,7 @@ const ACCOUNT_PRESETS = {
   },
   차량유지비: {
     defaultSummary: '유류비',
-    suggestions: ['유류비', '주차비', '차량소모품'],
+    suggestions: ['유류비', '주차비', '세차비', '차량소모품'],
     notePlaceholder: '차량번호 차종 (예: 220호4161 쏘렌토)',
     requiresNote: true,
     noteHint: '비고란에 차량번호와 차종을 기입하세요.'
@@ -1017,10 +1017,10 @@ const ACCOUNT_PRESETS = {
   },
   소모품비: {
     defaultSummary: '현장소모품',
-    suggestions: ['현장소모품', '공구류', '방진복', '장갑', '사무용품'],
+    suggestions: ['현장소모품', '볼트너트', '방진복', '장갑', '사무용품'],
     notePlaceholder: '품목 상세 메모 (선택)',
     requiresNote: false,
-    noteHint: '기술부 공구류, 방진복, 장갑 외 소모품 구입 시 사용합니다.'
+    noteHint: '기술부 볼트너트, 방진복, 장갑 외 소모품 구입 시 사용합니다.'
   },
   접대비: {
     defaultSummary: '업체식대',
@@ -1050,8 +1050,9 @@ const LEAVE_TYPES = [
   { id: 3, label: '3)보건 휴가' },
   { id: 4, label: '4)경조휴가' },
   { id: 5, label: '5)반  차' },
-  { id: 6, label: '6)반반차' },
-  { id: 7, label: '7)기  타(민방위)' }
+  { id: 6, label: '6)공  가' },
+  { id: 7, label: '7)결  근' },
+  { id: 8, label: '8)기  타(민방위)' }
 ]
 
 // 한국 표준시(KST) 기준 오늘 날짜(YYYY-MM-DD) 반환
@@ -2271,7 +2272,7 @@ export default function Workbook({ user }) {
                               onClick={() => handleCardRowChange(row.id, 'note', veh)}
                               className="wb-chip-veh"
                             >
-                              법인차량 목록: {veh}
+                              비고에 넣기: {veh}
                             </button>
                           ))}
                       </div>
@@ -2654,7 +2655,11 @@ export default function Workbook({ user }) {
                       type="text"
                       value={row.note}
                       onChange={(e) => handleExpenseRowChange(row.id, 'note', e.target.value)}
-                      placeholder="비고"
+                      placeholder={
+                        expensePayMethod === '현금(개인선지급)'
+                          ? '입금받을 계좌번호 입력하세요 (예: 국민 123456-01-123456)'
+                          : '비고'
+                      }
                       className="wb-input"
                     />
                   </div>
