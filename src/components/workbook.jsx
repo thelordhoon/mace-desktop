@@ -989,7 +989,7 @@ const ACCOUNT_PRESETS = {
   },
   차량유지비: {
     defaultSummary: '유류비',
-    suggestions: ['유류비', '주차비', '세차비', '차량소모품'],
+    suggestions: ['유류비', '주차비','차량소모품'],
     notePlaceholder: '차량번호 차종 (예: 220호4161 쏘렌토)',
     requiresNote: true,
     noteHint: '비고란에 차량번호와 차종을 기입하세요.'
@@ -1017,10 +1017,10 @@ const ACCOUNT_PRESETS = {
   },
   소모품비: {
     defaultSummary: '현장소모품',
-    suggestions: ['현장소모품', '볼트너트', '방진복', '장갑', '사무용품'],
+    suggestions: ['현장소모품', '공구', '방진복', '장갑', '사무용품'],
     notePlaceholder: '품목 상세 메모 (선택)',
     requiresNote: false,
-    noteHint: '기술부 볼트너트, 방진복, 장갑 외 소모품 구입 시 사용합니다.'
+    noteHint: '기술부 공구, 방진복, 장갑 외 소모품 구입 시 사용합니다.'
   },
   접대비: {
     defaultSummary: '업체식대',
