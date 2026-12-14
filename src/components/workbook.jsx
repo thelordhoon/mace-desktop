@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react'
+import { createPortal } from 'react-dom'
 import {
   CreditCard,
   CalendarOff,
@@ -903,46 +904,52 @@ const WORKBOOK_STYLES = `
       margin: 0;
     }
 
-    body * {
-      visibility: hidden;
+    html,
+    body {
+      height: auto !important;
+      min-height: auto !important;
+      overflow: visible !important;
+      background: #ffffff !important;
+      margin: 0 !important;
+      padding: 0 !important;
     }
 
+    #root,
     .wb-no-print {
       display: none !important;
     }
 
-    #wb-print-root,
-    #wb-print-root * {
-      visibility: visible;
-    }
-
     #wb-print-root {
       display: block !important;
-      position: fixed !important;
-      top: 0 !important;
-      left: 0 !important;
-      width: 100% !important;
+      position: static !important;
+      width: 210mm !important;
       max-width: 100% !important;
-      margin: 0 !important;
+      margin: 0 auto !important;
       padding: 0 !important;
       background: #ffffff !important;
-      transform: none !important;
       box-sizing: border-box !important;
-      z-index: 99999 !important;
     }
 
     .wb-a4-sheet {
       width: 100% !important;
       max-width: 100% !important;
-      min-height: 290mm !important;
-      max-height: none !important;
-      padding: 8mm 10mm !important;
+      height: 296mm !important;
+      min-height: 296mm !important;
+      max-height: 296mm !important;
+      padding: 12mm 14mm !important;
       margin: 0 !important;
       border: none !important;
       box-shadow: none !important;
-      overflow: visible !important;
+      overflow: hidden !important;
       transform: none !important;
       box-sizing: border-box !important;
+      page-break-inside: avoid !important;
+      break-inside: avoid !important;
+    }
+
+    .wb-page-break {
+      page-break-before: always !important;
+      break-before: page !important;
     }
 
     .wb-leave-table,
@@ -981,15 +988,15 @@ const WORKBOOK_STYLES = `
 // 사내 계정과목별 기본 적요, 추천 칩, 비고 기재 안내 정의
 const ACCOUNT_PRESETS = {
   복리후생비: {
-    defaultSummary: '식비(중식)',
-    suggestions: ['식비(조식)','식비(중식)', '식비(석식)', '간식비', '음료비'],
-    notePlaceholder: '동석자가 있는 경우만 기입 ',
+    defaultSummary: '식비(점심)',
+    suggestions: ['식비(점심)', '식비(석식)', '간식비', '음료비'],
+    notePlaceholder: '동석자가 있는 경우만 기입 (예: 김OO 외 1명)',
     requiresNote: false,
     noteHint: '혼자 식사 시 비고 생략 가능 · 함께 식사한 인원이 있을 때만 적어주세요.'
   },
   차량유지비: {
     defaultSummary: '유류비',
-    suggestions: ['유류비', '주차비','차량소모품'],
+    suggestions: ['유류비', '주차비', '차량소모품'],
     notePlaceholder: '차량번호 차종 (예: 220호4161 쏘렌토)',
     requiresNote: true,
     noteHint: '비고란에 차량번호와 차종을 기입하세요.'
@@ -1017,10 +1024,10 @@ const ACCOUNT_PRESETS = {
   },
   소모품비: {
     defaultSummary: '현장소모품',
-    suggestions: ['현장소모품', '공구', '방진복', '장갑', '사무용품'],
+    suggestions: ['현장소모품', '공구류', '방진복', '장갑', '사무용품'],
     notePlaceholder: '품목 상세 메모 (선택)',
     requiresNote: false,
-    noteHint: '기술부 공구, 방진복, 장갑 외 소모품 구입 시 사용합니다.'
+    noteHint: '기술부 공구류, 방진복, 장갑 외 소모품 구입 시 사용합니다.'
   },
   접대비: {
     defaultSummary: '업체식대',
@@ -1047,12 +1054,11 @@ const VEHICLE_PRESETS = ['220호4161 쏘렌토', '238서3944 K7', '242로9187 �
 const LEAVE_TYPES = [
   { id: 1, label: '1)연차휴가' },
   { id: 2, label: '2)월차휴가' },
-  { id: 3, label: '3)보건휴가' },
+  { id: 3, label: '3)보건 휴가' },
   { id: 4, label: '4)경조휴가' },
-  { id: 5, label: '5)반   차' },
-  { id: 6, label: '6)반 반차' },
-  { id: 7, label: '7)결   근' },
-  { id: 8, label: '8)기  타(민방위)' }
+  { id: 5, label: '5)반  차' },
+  { id: 6, label: '6)반반차' },
+  { id: 7, label: '7)기  타(민방위)' }
 ]
 
 // 한국 표준시(KST) 기준 오늘 날짜(YYYY-MM-DD) 반환
@@ -2272,7 +2278,7 @@ export default function Workbook({ user }) {
                               onClick={() => handleCardRowChange(row.id, 'note', veh)}
                               className="wb-chip-veh"
                             >
-                              비고에 넣기: {veh}
+                              법인차량 목록: {veh}
                             </button>
                           ))}
                       </div>
@@ -2830,12 +2836,16 @@ export default function Workbook({ user }) {
         </div>
       )}
 
-      {/* 실제 인쇄(@media print)용 단일 출력 루트 */}
-      <div id="wb-print-root">
-        {activeTab === 'card' && renderCardSheet('print-card')}
-        {activeTab === 'leave' && renderLeaveSheet('print-leave')}
-        {activeTab === 'expense' && renderExpenseSheet('print-expense')}
-      </div>
+      {/* 실제 인쇄(@media print)용 단일 출력 루트 (App.jsx 레이아웃 제약을 받지 않도록 body 직속 포털 렌더링) */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <div id="wb-print-root">
+            {activeTab === 'card' && renderCardSheet('print-card')}
+            {activeTab === 'leave' && renderLeaveSheet('print-leave')}
+            {activeTab === 'expense' && renderExpenseSheet('print-expense')}
+          </div>,
+          document.body
+        )}
     </div>
   )
 }
