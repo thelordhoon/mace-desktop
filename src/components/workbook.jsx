@@ -981,9 +981,9 @@ const WORKBOOK_STYLES = `
 // 사내 계정과목별 기본 적요, 추천 칩, 비고 기재 안내 정의
 const ACCOUNT_PRESETS = {
   복리후생비: {
-    defaultSummary: '식비(점심)',
-    suggestions: ['식비(점심)', '식비(석식)', '간식비', '음료비'],
-    notePlaceholder: '동석자가 있는 경우만 기입 (예: 김OO 외 1명)',
+    defaultSummary: '식비(중식)',
+    suggestions: ['식비(조식)','식비(중식)', '식비(석식)', '간식비', '음료비'],
+    notePlaceholder: '동석자가 있는 경우만 기입 ',
     requiresNote: false,
     noteHint: '혼자 식사 시 비고 생략 가능 · 함께 식사한 인원이 있을 때만 적어주세요.'
   },
@@ -1047,11 +1047,11 @@ const VEHICLE_PRESETS = ['220호4161 쏘렌토', '238서3944 K7', '242로9187 �
 const LEAVE_TYPES = [
   { id: 1, label: '1)연차휴가' },
   { id: 2, label: '2)월차휴가' },
-  { id: 3, label: '3)보건 휴가' },
+  { id: 3, label: '3)보건휴가' },
   { id: 4, label: '4)경조휴가' },
-  { id: 5, label: '5)반  차' },
-  { id: 6, label: '6)공  가' },
-  { id: 7, label: '7)결  근' },
+  { id: 5, label: '5)반   차' },
+  { id: 6, label: '6)반 반차' },
+  { id: 7, label: '7)결   근' },
   { id: 8, label: '8)기  타(민방위)' }
 ]
 
