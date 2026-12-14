@@ -36,6 +36,10 @@ export default function Sidebar({ currentMenu, setCurrentMenu, userRole, isAdmin
       <button onClick={() => handleMenuClick('companies')} style={getButtonStyle('companies')}>
         🏢 거래처 관리
       </button>
+      
+      <button onClick={() => handleMenuClick('troubleshooting')} style={getButtonStyle('troubleshooting')}>
+        🛠️ 트러블슈팅 매뉴얼
+      </button>
 
       <button onClick={() => handleMenuClick('parts')} style={getButtonStyle('parts')}>
         🔧 자재 및 부품 관리

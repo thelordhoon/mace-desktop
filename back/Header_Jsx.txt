@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { supabase } from '../supabaseClient'
 import { Bell, PackageCheck, ClipboardList, Phone, Pencil, Plus, Trash2, X, Check } from 'lucide-react'
 
@@ -25,9 +25,11 @@ export default function Header({
   isMobileView = false
 }) {
   const [deliveryAlert, setDeliveryAlert] = useState(null)
+  const localAckedAtRef = useRef(null)
   const [workOrderCount, setWorkOrderCount] = useState(
     typeof unreadWorkOrderCount === 'number' ? unreadWorkOrderCount : 0
   )
+  const [unreceivedPurchaseCount, setUnreceivedPurchaseCount] = useState(null)
 
   const [isDirectoryOpen, setIsDirectoryOpen] = useState(false)
   const [contacts, setContacts] = useState([])
@@ -71,6 +73,23 @@ export default function Header({
     }
   }, [isDirectoryOpen, fetchContacts])
 
+  const refreshPurchaseAlerts = useCallback(async () => {
+    try {
+      const { data, error } = await supabase
+        .from('purchase_requests')
+        .select('id, status')
+        .neq('status', 'received')
+
+      if (!error) {
+        setUnreceivedPurchaseCount(Array.isArray(data) ? data.length : 0)
+      } else {
+        console.error('구매요청 알림 집계 실패:', error)
+      }
+    } catch (err) {
+      console.error('구매요청 알림 집계 중 오류:', err)
+    }
+  }, [])
+
   const refreshWorkOrderAlerts = useCallback(async () => {
     try {
       const { data, error } = await supabase
@@ -98,7 +117,12 @@ export default function Header({
         console.error('delivery_alert_state 조회 실패:', stateError)
       }
 
-      const ackedAt = stateRow?.acked_at ? new Date(stateRow.acked_at) : null
+      const dbAckedAt = stateRow?.acked_at ? new Date(stateRow.acked_at) : null
+      const localAckedAt = localAckedAtRef.current ? new Date(localAckedAtRef.current) : null
+      const ackedAt =
+        dbAckedAt && localAckedAt
+          ? new Date(Math.max(dbAckedAt.getTime(), localAckedAt.getTime()))
+          : localAckedAt || dbAckedAt
 
       const [{ data: dhRows, error: dhError }, { data: pmRows, error: pmError }] =
         await Promise.all([
@@ -172,15 +196,21 @@ export default function Header({
   }, [])
 
   const syncAllAlerts = useCallback(() => {
+    refreshPurchaseAlerts()
     refreshDeliveryAlert()
     refreshWorkOrderAlerts()
-  }, [refreshDeliveryAlert, refreshWorkOrderAlerts])
+  }, [refreshPurchaseAlerts, refreshDeliveryAlert, refreshWorkOrderAlerts])
 
   useEffect(() => {
     syncAllAlerts()
 
     const channel = supabase
       .channel('header-all-alerts-realtime')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'purchase_requests' },
+        refreshPurchaseAlerts
+      )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'delivery_history' },
@@ -228,16 +258,19 @@ export default function Header({
       window.removeEventListener('focus', handleWindowFocus)
       supabase.removeChannel(channel)
     }
-  }, [syncAllAlerts, refreshDeliveryAlert, refreshWorkOrderAlerts])
+  }, [syncAllAlerts, refreshPurchaseAlerts, refreshDeliveryAlert, refreshWorkOrderAlerts])
 
   const handleDeliveryBannerClick = async () => {
     const currentName = String(
-      user?.full_name || user?.name || user?.username || ''
+      user?.full_name || user?.name || user?.author || user?.username || ''
     ).trim()
     const isAckController = currentName.includes(ACK_CONTROLLER_USER)
 
     if (deliveryAlert && isAckController) {
       const ackTimestamp = new Date().toISOString()
+      localAckedAtRef.current = ackTimestamp
+      setDeliveryAlert(null)
+
       try {
         const { error } = await supabase
           .from('delivery_alert_state')
@@ -256,8 +289,6 @@ export default function Header({
           window.alert(`알림 해제 저장 실패: ${error.message}`)
           return
         }
-
-        setDeliveryAlert(null)
       } catch (err) {
         console.error('입출고 알림 확인 처리 실패:', err)
         window.alert(`알림 해제 중 오류: ${err?.message || err}`)
@@ -433,7 +464,12 @@ export default function Header({
     : contacts
 
   const displayUserName = user?.full_name || user?.name || user?.author || user?.username || ''
-  const hasPurchaseAlert = Array.isArray(purchaseAlerts) && purchaseAlerts.length > 0
+  const propPurchaseCount = Array.isArray(purchaseAlerts)
+    ? purchaseAlerts.filter((item) => item?.status !== 'received').length
+    : 0
+  const effectivePurchaseCount =
+    typeof unreceivedPurchaseCount === 'number' ? unreceivedPurchaseCount : propPurchaseCount
+  const hasPurchaseAlert = effectivePurchaseCount > 0
   const hasDeliveryAlert = Boolean(deliveryAlert && deliveryAlert.count > 0)
   const hasWorkOrderAlert = workOrderCount > 0
 
@@ -483,7 +519,10 @@ export default function Header({
           {hasPurchaseAlert && (
             <button
               type="button"
-              onClick={() => typeof onNavigatePurchase === 'function' && onNavigatePurchase()}
+              onClick={() => {
+                refreshPurchaseAlerts()
+                if (typeof onNavigatePurchase === 'function') onNavigatePurchase()
+              }}
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
@@ -500,7 +539,7 @@ export default function Header({
               }}
             >
               <Bell size={13} />
-              <span>구매요청 {purchaseAlerts.length}건</span>
+              <span>구매요청 {effectivePurchaseCount}건</span>
             </button>
           )}
 

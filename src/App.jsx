@@ -15,6 +15,7 @@ import MobileCompanyView from './components/mobile/MobileCompanyView'
 import InventoryLedgerTab from './components/parts/InventoryLedgerTab'
 import WorkOrderBoard from './components/WorkOrderBoard'
 import TroubleShooting from './components/TroubleShooting'
+import Workbook from './components/workbook'
 
 const POLL_INTERVAL_MS = 5000
 
@@ -55,13 +56,23 @@ export default function App() {
 
   const fetchPurchaseAlerts = useCallback(async () => {
     try {
-      const { data: reqData } = await supabase.from('purchase_requests').select('*').order('created_at', { ascending: false }).limit(5)
-      if (!reqData || reqData.length === 0) { setPurchaseAlerts([]); return; }
-      const reqIds = reqData.map(r => r.id)
-      const { data: itemData } = await supabase.from('purchase_request_items').select('*').in('request_id', reqIds)
-      const combined = reqData.map(req => ({
+      const { data: reqData } = await supabase
+        .from('purchase_requests')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(5)
+      if (!reqData || reqData.length === 0) {
+        setPurchaseAlerts([])
+        return
+      }
+      const reqIds = reqData.map((r) => r.id)
+      const { data: itemData } = await supabase
+        .from('purchase_request_items')
+        .select('*')
+        .in('request_id', reqIds)
+      const combined = reqData.map((req) => ({
         ...req,
-        items: (itemData || []).filter(item => item.request_id === req.id)
+        items: (itemData || []).filter((item) => item.request_id === req.id)
       }))
       setPurchaseAlerts(combined)
     } catch (err) {
@@ -189,7 +200,19 @@ export default function App() {
 
   if (isMobile) {
     return (
-      <div style={{ maxWidth: '440px', width: '100%', margin: '0 auto', minHeight: '100vh', backgroundColor: '#F1F5F9', display: 'flex', flexDirection: 'column', boxSizing: 'border-box', overflowX: 'hidden' }}>
+      <div
+        style={{
+          maxWidth: '440px',
+          width: '100%',
+          margin: '0 auto',
+          minHeight: '100vh',
+          backgroundColor: '#F1F5F9',
+          display: 'flex',
+          flexDirection: 'column',
+          boxSizing: 'border-box',
+          overflowX: 'hidden'
+        }}
+      >
         <Header
           user={user}
           onLogout={handleLogout}
@@ -201,22 +224,63 @@ export default function App() {
           isMobileView={true}
         />
 
-        <div style={{ display: 'flex', backgroundColor: '#fff', borderBottom: '1px solid #E2E8F0', padding: '8px 12px', gap: '8px' }}>
+        <div
+          style={{
+            display: 'flex',
+            backgroundColor: '#fff',
+            borderBottom: '1px solid #E2E8F0',
+            padding: '8px 12px',
+            gap: '8px'
+          }}
+        >
           <button
-            onClick={() => { setInitialCompanySearch(''); setMobileSubView('calendar'); }}
-            style={{ flex: 1, padding: '8px', borderRadius: '8px', border: 'none', backgroundColor: mobileSubView === 'calendar' ? '#2563EB' : '#F1F5F9', color: mobileSubView === 'calendar' ? '#fff' : '#475569', fontWeight: '700', fontSize: '13px', cursor: 'pointer' }}
+            onClick={() => {
+              setInitialCompanySearch('')
+              setMobileSubView('calendar')
+            }}
+            style={{
+              flex: 1,
+              padding: '8px',
+              borderRadius: '8px',
+              border: 'none',
+              backgroundColor: mobileSubView === 'calendar' ? '#2563EB' : '#F1F5F9',
+              color: mobileSubView === 'calendar' ? '#fff' : '#475569',
+              fontWeight: '700',
+              fontSize: '13px',
+              cursor: 'pointer'
+            }}
           >
             📅 출장 캘린더
           </button>
           <button
             onClick={() => setMobileSubView('companies')}
-            style={{ flex: 1, padding: '8px', borderRadius: '8px', border: 'none', backgroundColor: mobileSubView === 'companies' ? '#2563EB' : '#F1F5F9', color: mobileSubView === 'companies' ? '#fff' : '#475569', fontWeight: '700', fontSize: '13px', cursor: 'pointer' }}
+            style={{
+              flex: 1,
+              padding: '8px',
+              borderRadius: '8px',
+              border: 'none',
+              backgroundColor: mobileSubView === 'companies' ? '#2563EB' : '#F1F5F9',
+              color: mobileSubView === 'companies' ? '#fff' : '#475569',
+              fontWeight: '700',
+              fontSize: '13px',
+              cursor: 'pointer'
+            }}
           >
             🏢 전체 업체 관리
           </button>
           <button
             onClick={() => setMobileSubView('troubleshooting')}
-            style={{ flex: 1, padding: '8px', borderRadius: '8px', border: 'none', backgroundColor: mobileSubView === 'troubleshooting' ? '#2563EB' : '#F1F5F9', color: mobileSubView === 'troubleshooting' ? '#fff' : '#475569', fontWeight: '700', fontSize: '13px', cursor: 'pointer' }}
+            style={{
+              flex: 1,
+              padding: '8px',
+              borderRadius: '8px',
+              border: 'none',
+              backgroundColor: mobileSubView === 'troubleshooting' ? '#2563EB' : '#F1F5F9',
+              color: mobileSubView === 'troubleshooting' ? '#fff' : '#475569',
+              fontWeight: '700',
+              fontSize: '13px',
+              cursor: 'pointer'
+            }}
           >
             🛠️ 매뉴얼
           </button>
@@ -259,7 +323,16 @@ export default function App() {
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100vh', backgroundColor: '#F1F5F9', fontFamily: '-apple-system, sans-serif', overflow: 'hidden' }}>
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        height: '100vh',
+        backgroundColor: '#F1F5F9',
+        fontFamily: '-apple-system, sans-serif',
+        overflow: 'hidden'
+      }}
+    >
       <Header
         user={user}
         onLogout={handleLogout}
@@ -292,9 +365,16 @@ export default function App() {
           {currentMenu === 'estimate' && <EstimateForm user={user} />}
           {currentMenu === 'service_management' && <ServiceManagement user={user} />}
           {currentMenu === 'troubleshooting' && <TroubleShooting user={user} isMobileView={false} />}
+          {currentMenu === 'workbook' && <Workbook user={user} />}
           {currentMenu === 'delivery_history' && <DeliveryHistory partsList={partsList} user={user} />}
           {currentMenu === 'users' && isAdmin && <UserManagement />}
-          {currentMenu === 'purchase_request' && <PurchaseRequest user={user} isAdmin={isAdmin} onUpdateRequests={fetchPurchaseAlerts} />}
+          {currentMenu === 'purchase_request' && (
+            <PurchaseRequest
+              user={user}
+              isAdmin={isAdmin}
+              onUpdateRequests={fetchPurchaseAlerts}
+            />
+          )}
           {currentMenu === 'stock_closing' && (isAdmin || userRole === 'manager') && (
             <InventoryLedgerTab partsList={partsList} refreshParts={fetchParts} />
           )}
