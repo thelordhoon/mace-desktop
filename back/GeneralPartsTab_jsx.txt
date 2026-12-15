@@ -105,6 +105,30 @@ export default function GeneralPartsTab({ partsList, refreshParts, showAddForm, 
     return match ? match[1].trim() : ''
   }
 
+  const markSerialLotShipped = async (partId, cleanSn) => {
+    const shippedAt = new Date().toISOString()
+    const payloadWithMeta = {
+      current_qty: 0,
+      is_shipped: true,
+      status: '출고됨',
+      shipped_at: shippedAt,
+    }
+
+    const { error } = await supabase
+      .from('part_stock_lots')
+      .update(payloadWithMeta)
+      .eq('part_id', partId)
+      .like('po_number', `SN-${cleanSn}%`)
+
+    if (error) {
+      await supabase
+        .from('part_stock_lots')
+        .update({ current_qty: 0 })
+        .eq('part_id', partId)
+        .like('po_number', `SN-${cleanSn}%`)
+    }
+  }
+
   const inputStyle = {
     width: '100%', padding: '9px 12px', fontSize: '13px', borderRadius: '8px',
     border: '1px solid #CBD5E1', backgroundColor: '#F8FAFC', outline: 'none', boxSizing: 'border-box'
@@ -326,14 +350,13 @@ export default function GeneralPartsTab({ partsList, refreshParts, showAddForm, 
       let updatedSerials = [...parsedSerials]
 
       if (partObj.is_serial_managed) {
-        updatedSerials = parsedSerials.filter(s => s.sn !== item.selectedSn)
+        const cleanSn = String(item.selectedSn || '').trim().replace(/^SN-/i, '')
+        updatedSerials = parsedSerials.filter(s => String(s?.sn || '').trim() !== cleanSn)
         newStock = Math.max(0, (Number(partObj.carry_over_stock) || 0) + updatedSerials.length)
-        summaryPartsList.push(`${partObj.name} (S/N: ${item.selectedSn})`)
-        serialListForNote.push(`${item.selectedSn}: ${partObj.name} 교체`)
+        summaryPartsList.push(`${partObj.name} (S/N: ${cleanSn})`)
+        serialListForNote.push(`${cleanSn}: ${partObj.name} 교체`)
 
-        await supabase.from('part_stock_lots').update({ current_qty: 0 }).eq('part_id', partObj.id).eq('po_number', `SN-${item.selectedSn} (BG)`)
-        await supabase.from('part_stock_lots').update({ current_qty: 0 }).eq('part_id', partObj.id).eq('po_number', `SN-${item.selectedSn} (EX)`)
-        await supabase.from('part_stock_lots').update({ current_qty: 0 }).eq('part_id', partObj.id).eq('po_number', `SN-${item.selectedSn} (OH)`)
+        await markSerialLotShipped(partObj.id, cleanSn)
       } else {
         const amt = Number(item.quantity) || 1
         if (newStock < amt) return alert(`[${partObj.name}] 부품의 재고가 부족합니다!`)
@@ -397,6 +420,40 @@ export default function GeneralPartsTab({ partsList, refreshParts, showAddForm, 
     const isConsumable = cat.includes('잉크') || cat.includes('희석제') || cat.includes('소모품')
     return !isConsumable && (!searchTerm.trim() || p.name?.toLowerCase().includes(searchTerm.toLowerCase()) || p.code?.toLowerCase().includes(searchTerm.toLowerCase()))
   }).sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ko-KR'))
+
+  const computedLotDisplayItems = (() => {
+    if (!lotCheckPart || !Array.isArray(partLotsList) || partLotsList.length === 0) return []
+
+    const sortedDesc = [...partLotsList].sort((a, b) =>
+      String(b?.import_date || '').localeCompare(String(a?.import_date || ''))
+    )
+
+    let remainingStock = Math.max(0, Number(lotCheckPart.stock) || 0)
+
+    return sortedDesc.map((lot) => {
+      const lotQty = Math.max(0, Number(lot.current_qty ?? lot.initial_qty ?? 0))
+      const explicitlyUsed =
+        lot?.is_shipped === true ||
+        lot?.status === '출고됨' ||
+        Number(lot?.current_qty ?? 0) === 0
+
+      if (explicitlyUsed) {
+        return { lot, isUsed: true }
+      }
+
+      if (remainingStock <= 0) {
+        return { lot, isUsed: true }
+      }
+
+      if (remainingStock >= lotQty) {
+        remainingStock -= lotQty
+        return { lot, isUsed: false }
+      }
+
+      remainingStock = 0
+      return { lot, isUsed: false }
+    })
+  })()
 
   return (
     <div onKeyDown={(e) => { if (e.key === 'Enter') e.preventDefault() }}>
@@ -795,25 +852,33 @@ export default function GeneralPartsTab({ partsList, refreshParts, showAddForm, 
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', borderBottom: '1px solid #E2E8F0', paddingBottom: '12px' }}>
               <div>
                 <h3 style={{ margin: 0, fontSize: '18px', fontWeight: '800', color: '#0F172A' }}>⏳ 로트별 단가 및 입고 내역 관리</h3>
-                <span style={{ fontSize: '13px', color: '#2563EB', fontWeight: '700', marginTop: '2px', display: 'block' }}>[{lotCheckPart.code}] {lotCheckPart.name}</span>
+                <span style={{ fontSize: '13px', color: '#2563EB', fontWeight: '700', marginTop: '2px', display: 'block' }}>
+                  [{lotCheckPart.code}] {lotCheckPart.name} · 현재고: {Number(lotCheckPart.stock) || 0}개
+                </span>
               </div>
               <button type="button" onClick={() => setLotCheckPart(null)} style={{ border: 'none', background: 'none', fontSize: '18px', color: '#64748B', cursor: 'pointer', fontWeight: 'bold' }}>✕</button>
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              {partLotsList.length === 0 ? (
+              {computedLotDisplayItems.length === 0 ? (
                 <div style={{ padding: '30px', textAlign: 'center', color: '#94A3B8' }}>등록된 추가 입고 로트 내역이 없습니다. (이월 재고로 관리 중)</div>
               ) : (
-                partLotsList.map((lot, idx) => {
+                computedLotDisplayItems.map(({ lot, isUsed }, idx) => {
                   const lotKey = lot.id ?? idx
+                  const displayQty = lot.initial_qty ?? lot.current_qty ?? 0
                   const currentPriceInput = lotPriceInputs[lotKey] !== undefined ? lotPriceInputs[lotKey] : (lot.unit_price > 0 ? lot.unit_price : '')
                   
                   return (
-                    <div key={lotKey} style={{ backgroundColor: '#ffffff', border: '1px solid #E2E8F0', borderRadius: '12px', padding: '16px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                    <div key={lotKey} style={{ backgroundColor: isUsed ? '#F8FAFC' : '#ffffff', border: isUsed ? '1px solid #E2E8F0' : '1px solid #CBD5E1', borderRadius: '12px', padding: '16px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)', display: 'flex', flexDirection: 'column', gap: '10px', opacity: isUsed ? 0.72 : 1 }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <div style={{ fontSize: '15px', fontWeight: '800', color: '#0F172A' }}>
-                          <span>Lot/PO: <span style={{ color: '#2563EB' }}>{lot.po_number || '(미지정)'}</span></span>
-                          <span style={{ color: '#059669', marginLeft: '12px', fontSize: '14px' }}>수량: {lot.current_qty ?? 0}개</span>
+                        <div style={{ fontSize: '15px', fontWeight: '800', color: isUsed ? '#64748B' : '#0F172A', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                          <span>Lot/PO: <span style={{ color: isUsed ? '#64748B' : '#2563EB' }}>{lot.po_number || '(미지정)'}</span></span>
+                          <span style={{ color: isUsed ? '#94A3B8' : '#059669', fontSize: '14px' }}>수량: {displayQty}개</span>
+                          {isUsed && (
+                            <span style={{ backgroundColor: '#E2E8F0', color: '#475569', fontSize: '11px', fontWeight: '800', padding: '2px 8px', borderRadius: '999px' }}>
+                              사용됨
+                            </span>
+                          )}
                         </div>
                         <button type="button" onClick={async () => {
                           if (!window.confirm(`이 로트 항목을 삭제하시겠습니까? (총 재고 수량도 함께 차감됩니다)`)) return
@@ -858,8 +923,8 @@ export default function GeneralPartsTab({ partsList, refreshParts, showAddForm, 
                         </button>
                       </div>
 
-                      <div style={{ fontSize: '13px', color: '#475569' }}>
-                        입고일: <strong style={{ color: '#0F172A' }}>{lot.import_date || '-'}</strong> | 입고 단가: <strong style={{ color: '#059669' }}>{Number(lot.unit_price || 0).toLocaleString()}원</strong>
+                      <div style={{ fontSize: '13px', color: '#64748B' }}>
+                        입고일: <strong style={{ color: isUsed ? '#64748B' : '#0F172A' }}>{lot.import_date || '-'}</strong> | 입고 단가: <strong style={{ color: isUsed ? '#64748B' : '#059669' }}>{Number(lot.unit_price || 0).toLocaleString()}원</strong>
                       </div>
 
                       <div style={{ borderTop: '1px dashed #E2E8F0', margin: '2px 0' }}></div>
@@ -1061,7 +1126,11 @@ export default function GeneralPartsTab({ partsList, refreshParts, showAddForm, 
 
                       let activeSerials = []
                       if (selectedPartObj && selectedPartObj.is_serial_managed) {
-                        activeSerials = parseSerialsArray(selectedPartObj.serials)
+                        activeSerials = [...parseSerialsArray(selectedPartObj.serials)]
+                          .filter(s => s && s.sn && s.is_shipped !== true && s.status !== '출고됨')
+                          .sort((a, b) =>
+                            String(a?.received_date || '').localeCompare(String(b?.received_date || ''))
+                          )
                       }
 
                       return (
@@ -1075,7 +1144,9 @@ export default function GeneralPartsTab({ partsList, refreshParts, showAddForm, 
                               }} style={inputStyle} required>
                                 <option value="">-- 보유 S/N 선택 --</option>
                                 {activeSerials.map((s, sIdx) => (
-                                  <option key={sIdx} value={s.sn}>S/N: {s.sn} ({s.condition})</option>
+                                  <option key={sIdx} value={s.sn}>
+                                    S/N: {s.sn} ({s.condition}) · 입고일: {s.received_date || '-'}
+                                  </option>
                                 ))}
                               </select>
                             ) : (
@@ -1098,14 +1169,32 @@ export default function GeneralPartsTab({ partsList, refreshParts, showAddForm, 
                                 ) : (
                                   matchedParts.map(p => {
                                     const stockCnt = Number(p.stock) || 0
+                                    const sortedSnList = p.is_serial_managed
+                                      ? [...parseSerialsArray(p.serials)]
+                                          .filter(s => s && s.sn && s.is_shipped !== true && s.status !== '출고됨')
+                                          .sort((a, b) =>
+                                            String(a?.received_date || '').localeCompare(String(b?.received_date || ''))
+                                          )
+                                      : []
                                     return (
                                       <div key={p.id} onMouseDown={() => {
                                         const updated = [...deliveryItems];
                                         updated[idx].partId = p.id; updated[idx].searchKeyword = p.name; updated[idx].selectedSn = ''; updated[idx].showDropdown = false;
                                         setDeliveryItems(updated);
-                                      }} style={{ padding: '10px 12px', fontSize: '12px', borderBottom: '1px solid #F1F5F9', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                                        <span style={{ fontWeight: '700', color: '#0F172A' }}>{p.name} <span style={{ fontWeight: 'normal', color: '#64748B' }}>({p.code})</span></span>
-                                        <span style={{ fontSize: '11px', fontWeight: '800', color: p.is_serial_managed ? '#2563EB' : '#059669' }}>잔여: {stockCnt}개 {p.is_serial_managed ? '[S/N]' : ''}</span>
+                                      }} style={{ padding: '10px 12px', fontSize: '12px', borderBottom: '1px solid #F1F5F9', cursor: 'pointer', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
+                                        <div>
+                                          <div style={{ fontWeight: '700', color: '#0F172A' }}>{p.name} <span style={{ fontWeight: 'normal', color: '#64748B' }}>({p.code})</span></div>
+                                          {p.is_serial_managed && sortedSnList.length > 0 && (
+                                            <div style={{ fontSize: '11px', color: '#475569', marginTop: '4px', lineHeight: 1.4 }}>
+                                              {sortedSnList.map((s, sIdx) => (
+                                                <div key={sIdx}>
+                                                  • S/N: {s.sn} ({s.condition}) · 입고일: {s.received_date || '-'}
+                                                </div>
+                                              ))}
+                                            </div>
+                                          )}
+                                        </div>
+                                        <span style={{ fontSize: '11px', fontWeight: '800', color: p.is_serial_managed ? '#2563EB' : '#059669', whiteSpace: 'nowrap' }}>잔여: {stockCnt}개 {p.is_serial_managed ? '[S/N]' : ''}</span>
                                       </div>
                                     )
                                   })

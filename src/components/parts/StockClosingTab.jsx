@@ -37,6 +37,33 @@ export default function StockClosingTab() {
     }
   }, [viewMode, selectedCarryoverYear])
 
+  const syncPartStockFromLots = async (partId) => {
+    if (!partId) return
+
+    const { data: partLots, error: lotsQueryError } = await supabase
+      .from('part_stock_lots')
+      .select('current_qty')
+      .eq('part_id', partId)
+
+    if (lotsQueryError) {
+      throw lotsQueryError
+    }
+
+    const totalCurrentQty = (partLots || []).reduce(
+      (sum, row) => sum + Math.max(0, Number(row.current_qty || 0)),
+      0
+    )
+
+    const { error: partUpdateError } = await supabase
+      .from('parts')
+      .update({ stock: totalCurrentQty })
+      .eq('id', partId)
+
+    if (partUpdateError) {
+      throw partUpdateError
+    }
+  }
+
   const fetchStockLots = async () => {
     setLoading(true)
 
@@ -162,40 +189,57 @@ export default function StockClosingTab() {
     fetchCarryovers(targetCarryoverYear)
   }
 
-  const handleSaveEdit = async (id) => {
+  const handleSaveEdit = async (id, partId) => {
+    const nextQty = Math.max(0, Number(editForm.current_qty || 0))
+
     const { error } = await supabase.from('part_stock_lots').update({
       po_number: editForm.po_number.trim() || '기존재고',
       import_date: editForm.import_date || null,
       expiry_date: editForm.expiry_date || null,
       unit_price: Number(editForm.unit_price || 0),
-      current_qty: Number(editForm.current_qty || 0)
+      current_qty: nextQty
     }).eq('id', id)
 
     if (error) {
       alert('수정 실패: ' + error.message)
-    } else {
-      alert('수정되었습니다.')
-      setEditingId(null)
-      fetchStockLots()
+      return
     }
+
+    try {
+      await syncPartStockFromLots(partId)
+      alert('수정되었으며 품목 현재고도 동기화되었습니다.')
+    } catch (syncError) {
+      alert('로트는 수정되었으나 품목 현재고 동기화 실패: ' + (syncError?.message || syncError))
+    }
+
+    setEditingId(null)
+    fetchStockLots()
   }
 
-  const handleDeleteLot = async (id, poNumber) => {
+  const handleDeleteLot = async (id, poNumber, partId) => {
     if (!window.confirm(`P.O. [${poNumber || '미지정'}] 로트 항목을 정말 삭제하시겠습니까?`)) return
 
     const { error } = await supabase.from('part_stock_lots').delete().eq('id', id)
 
     if (error) {
       alert('삭제 실패: ' + error.message)
-    } else {
-      alert('로트 항목이 삭제되었습니다.')
-      fetchStockLots()
+      return
     }
+
+    try {
+      await syncPartStockFromLots(partId)
+      alert('로트 항목이 삭제되었으며 품목 현재고도 동기화되었습니다.')
+    } catch (syncError) {
+      alert('로트는 삭제되었으나 품목 현재고 동기화 실패: ' + (syncError?.message || syncError))
+    }
+
+    fetchStockLots()
   }
 
   const sourceRows = viewMode === 'CURRENT'
     ? lots.map(lot => ({
         id: lot.id,
+        part_id: lot.part_id,
         po_number: lot.po_number || '-',
         category: lot.parts?.category || 'Spare parts',
         code: lot.parts?.code || '-',
@@ -210,6 +254,7 @@ export default function StockClosingTab() {
       }))
     : carryovers.map(row => ({
         id: row.id,
+        part_id: row.part_id,
         po_number: row.po_number || '-',
         category: row.category || 'Spare parts',
         code: row.part_code || '-',
@@ -354,7 +399,7 @@ export default function StockClosingTab() {
             style={{
               ...styles.modeBtn,
               backgroundColor: viewMode === 'CARRYOVER' ? '#0F172A' : '#FFFFFF',
-              color: viewMode === 'CARRYOVER' ? '#FFFFFF' : '#334155'
+              color: viewMode === 'CURRENT' ? '#334155' : (viewMode === 'CARRYOVER' ? '#FFFFFF' : '#334155')
             }}
           >
             연말 이월 내역
@@ -551,6 +596,7 @@ export default function StockClosingTab() {
                         {isEditing ? (
                           <input
                             type="number"
+                            min="0"
                             value={editForm.current_qty}
                             onChange={(e) => setEditForm({ ...editForm, current_qty: e.target.value })}
                             style={{ ...styles.inlineInput, textAlign: 'center', width: '70px' }}
@@ -570,7 +616,7 @@ export default function StockClosingTab() {
                         <td style={styles.tdCenter}>
                           {isEditing ? (
                             <div style={{ display: 'flex', gap: '4px', justifyContent: 'center' }}>
-                              <button onClick={() => handleSaveEdit(row.id)} style={styles.saveBtn}>저장</button>
+                              <button onClick={() => handleSaveEdit(row.id, row.part_id)} style={styles.saveBtn}>저장</button>
                               <button onClick={() => setEditingId(null)} style={styles.cancelBtn}>취소</button>
                             </div>
                           ) : (
@@ -585,7 +631,7 @@ export default function StockClosingTab() {
                                   current_qty: row.rawLot?.current_qty || 0
                                 })
                               }} style={styles.editBtn}>수정</button>
-                              <button onClick={() => handleDeleteLot(row.id, row.po_number)} style={styles.deleteBtn}>삭제</button>
+                              <button onClick={() => handleDeleteLot(row.id, row.po_number, row.part_id)} style={styles.deleteBtn}>삭제</button>
                             </div>
                           )}
                         </td>
