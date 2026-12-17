@@ -138,6 +138,83 @@ export default function MobileCompanyView({
     )
   }
 
+  const markSerialLotShipped = async (partId, cleanSn) => {
+    const shippedAt = new Date().toISOString()
+    const payloadWithMeta = {
+      current_qty: 0,
+      is_shipped: true,
+      status: '출고됨',
+      shipped_at: shippedAt,
+    }
+
+    const { error } = await supabase
+      .from('part_stock_lots')
+      .update(payloadWithMeta)
+      .eq('part_id', partId)
+      .like('po_number', `SN-${cleanSn}%`)
+
+    if (error) {
+      await supabase
+        .from('part_stock_lots')
+        .update({ current_qty: 0 })
+        .eq('part_id', partId)
+        .like('po_number', `SN-${cleanSn}%`)
+    }
+  }
+
+  const deductLotsFifo = async (partId, amountToDeduct) => {
+    let remaining = Math.max(0, Number(amountToDeduct) || 0)
+    if (remaining <= 0) return
+
+    const { data: lots, error } = await supabase
+      .from('part_stock_lots')
+      .select('id, current_qty, import_date, created_at')
+      .eq('part_id', partId)
+      .order('import_date', { ascending: true })
+      .order('created_at', { ascending: true })
+
+    if (error) throw error
+
+    for (const lot of lots || []) {
+      if (remaining <= 0) break
+      const lotCurrent = Math.max(0, Number(lot.current_qty || 0))
+      if (lotCurrent <= 0) continue
+
+      const deduct = Math.min(lotCurrent, remaining)
+      const nextQty = lotCurrent - deduct
+      remaining -= deduct
+
+      const { error: updErr } = await supabase
+        .from('part_stock_lots')
+        .update({ current_qty: nextQty })
+        .eq('id', lot.id)
+
+      if (updErr) throw updErr
+    }
+  }
+
+  const syncStockFromLots = async (partId) => {
+    const { data: lots, error } = await supabase
+      .from('part_stock_lots')
+      .select('current_qty')
+      .eq('part_id', partId)
+
+    if (error) throw error
+
+    const totalQty = (lots || []).reduce(
+      (sum, row) => sum + Math.max(0, Number(row.current_qty || 0)),
+      0
+    )
+
+    const { error: partErr } = await supabase
+      .from('parts')
+      .update({ stock: totalQty })
+      .eq('id', partId)
+
+    if (partErr) throw partErr
+    return totalQty
+  }
+
   const fetchServiceHistory = async (companyId) => {
     const { data } = await supabase
       .from('service_history')
@@ -276,6 +353,13 @@ export default function MobileCompanyView({
         if (isSerialItem && !(p.selectedSn || '').trim()) {
           return alert(`[${matchedPart.name}] 부품의 S/N를 선택하거나 직접 입력해주세요.`)
         }
+        if (!isSerialItem) {
+          const qty = Math.max(1, Number(p.quantity) || 1)
+          const currentStock = Number(matchedPart.stock) || 0
+          if (currentStock < qty) {
+            return alert(`[${matchedPart.name}] 부품의 재고가 부족합니다! (현재고: ${currentStock}개)`)
+          }
+        }
       }
     }
 
@@ -331,7 +415,7 @@ export default function MobileCompanyView({
         const partName = matchedPart?.name || p.name.trim()
         const partCode = matchedPart?.code || ''
         const partId = matchedPart?.id || p.partId || null
-        const cleanSn = (p.selectedSn || '').trim()
+        const cleanSn = (p.selectedSn || '').trim().replace(/^SN-/i, '')
 
         if (matchedPart) {
           const currentSerials = parseSerialsSafe(matchedPart.serials)
@@ -352,14 +436,23 @@ export default function MobileCompanyView({
               usageType: 'FIELD_USAGE',
             })
 
-            const existsInStock = currentSerials.some((s) => s.sn === cleanSn)
+            const existsInStock = currentSerials.some(
+              (s) => String(s?.sn || '').trim() === cleanSn
+            )
             if (existsInStock && !p.isCustomSn) {
-              const updatedSerials = currentSerials.filter((s) => s.sn !== cleanSn)
+              const updatedSerials = currentSerials.filter(
+                (s) => String(s?.sn || '').trim() !== cleanSn
+              )
+              const nextStock = Math.max(
+                0,
+                (Number(matchedPart.carry_over_stock) || 0) + updatedSerials.length
+              )
               stockDeductionPlans.push({
                 type: 'SERIAL',
                 partId: matchedPart.id,
+                cleanSn,
                 serials: JSON.stringify(updatedSerials),
-                stock: updatedSerials.length,
+                stock: nextStock,
               })
             }
           } else {
@@ -377,11 +470,10 @@ export default function MobileCompanyView({
               usageType: 'FIELD_USAGE',
             })
 
-            const newStock = Math.max(0, (Number(matchedPart.stock) || 0) - qty)
             stockDeductionPlans.push({
               type: 'QTY',
               partId: matchedPart.id,
-              stock: newStock,
+              qty,
             })
           }
         } else {
@@ -423,6 +515,7 @@ export default function MobileCompanyView({
       if (reportErr) throw reportErr
 
       // 💡 출장 중 사용된 부품을 한 건의 출고 이력(OUTBOUND)으로 묶어 저장하며 [출장 사용] 및 상세 태그 명시
+      let outboundWarning = ''
       if (summaryParts.length > 0 && deliveryDetailItems.length > 0) {
         const primaryPartId =
           deliveryDetailItems.length === 1 && deliveryDetailItems[0].partId
@@ -458,22 +551,26 @@ export default function MobileCompanyView({
           },
         ])
 
-        if (outboundErr) throw outboundErr
+        if (outboundErr) {
+          outboundWarning = `\n(출고 이력 저장 경고: ${outboundErr.message})`
+        }
       }
 
-      // 💡 리포트 및 출고 이력 기록 완료 후 재고/시리얼 차감 수행
+      // 💡 리포트 저장 후 재고/시리얼 및 로트 차감 수행
       for (const plan of stockDeductionPlans) {
         if (plan.type === 'SERIAL') {
+          await markSerialLotShipped(plan.partId, plan.cleanSn)
           await supabase
             .from('parts')
             .update({ serials: plan.serials, stock: plan.stock })
             .eq('id', plan.partId)
         } else {
-          await supabase.from('parts').update({ stock: plan.stock }).eq('id', plan.partId)
+          await deductLotsFifo(plan.partId, plan.qty)
+          await syncStockFromLots(plan.partId)
         }
       }
 
-      alert('서비스 리포트가 저장되었습니다.')
+      alert('서비스 리포트가 저장되었습니다.' + outboundWarning)
       setWorkContent('')
       setSn('')
       setSignatureDataUrl('')

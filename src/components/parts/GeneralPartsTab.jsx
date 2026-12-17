@@ -240,6 +240,10 @@ export default function GeneralPartsTab({ partsList, refreshParts, showAddForm, 
       image_url: imageUrl
     }
 
+    if (!editForm.is_serial_managed) {
+      updatePayload.serials = JSON.stringify([])
+    }
+
     const { error } = await supabase.from('parts').update(updatePayload).eq('id', editingPart.id)
 
     if (!error) {
@@ -324,7 +328,6 @@ export default function GeneralPartsTab({ partsList, refreshParts, showAddForm, 
     if (amount <= 0) return alert('수량을 올바르게 입력해주세요!')
 
     const currentStock = Number(quantityStockPart.stock) || 0
-    let newStock = currentStock
 
     if (qtyChangeType === 'IN') {
       const lotPoNumber = qtyPoNumber.trim() || `LOT-${Date.now().toString().slice(-6)}`
@@ -352,17 +355,16 @@ export default function GeneralPartsTab({ partsList, refreshParts, showAddForm, 
       }])
 
       try {
-        newStock = await syncStockFromLots(quantityStockPart.id)
+        await syncStockFromLots(quantityStockPart.id)
       } catch (syncErr) {
         return alert('재고 동기화 실패: ' + (syncErr?.message || syncErr))
       }
     } else {
       if (currentStock < amount) return alert('현재 재고보다 출고 수량이 많습니다!')
-      newStock = Math.max(0, currentStock - amount)
 
       try {
         await deductLotsFifo(quantityStockPart.id, amount)
-        newStock = await syncStockFromLots(quantityStockPart.id)
+        await syncStockFromLots(quantityStockPart.id)
       } catch (lotErr) {
         return alert('로트 출고 차감 실패: ' + (lotErr?.message || lotErr))
       }
@@ -378,9 +380,6 @@ export default function GeneralPartsTab({ partsList, refreshParts, showAddForm, 
         part_id: quantityStockPart.id
       }])
     }
-
-    const { error } = await supabase.from('parts').update({ stock: newStock }).eq('id', quantityStockPart.id)
-    if (error) return alert('재고 변경 실패: ' + error.message)
 
     alert(qtyChangeType === 'IN' ? '입고 처리되어 수불부 및 발행 이력에 반영되었습니다.' : '수량이 출고되었습니다.')
     setQuantityStockPart(null)
@@ -399,8 +398,18 @@ export default function GeneralPartsTab({ partsList, refreshParts, showAddForm, 
       const item = deliveryItems[i]
       if (!item.partId) return alert((i + 1) + '행의 부품을 선택해주세요!')
       const partObj = (partsList || []).find(p => String(p.id) === String(item.partId))
-      if (partObj && partObj.is_serial_managed && !item.selectedSn) {
-        return alert((i + 1) + '행(' + partObj.name + ')은 S/N 관리품입니다. 보유 S/N를 선택해주세요!')
+      if (!partObj) return alert((i + 1) + '행의 부품 정보를 찾을 수 없습니다.')
+
+      if (partObj.is_serial_managed) {
+        if (!item.selectedSn) {
+          return alert((i + 1) + '행(' + partObj.name + ')은 S/N 관리품입니다. 보유 S/N를 선택해주세요!')
+        }
+      } else {
+        const amt = Number(item.quantity) || 1
+        const currentStock = Number(partObj.stock) || 0
+        if (currentStock < amt) {
+          return alert(`[${partObj.name}] 부품의 재고가 부족합니다! (현재고: ${currentStock}개)`)
+        }
       }
     }
 
@@ -425,7 +434,6 @@ export default function GeneralPartsTab({ partsList, refreshParts, showAddForm, 
         await markSerialLotShipped(partObj.id, cleanSn)
       } else {
         const amt = Number(item.quantity) || 1
-        if (newStock < amt) return alert(`[${partObj.name}] 부품의 재고가 부족합니다!`)
         await deductLotsFifo(partObj.id, amt)
         newStock = await syncStockFromLots(partObj.id)
         summaryPartsList.push(`${partObj.name} (${amt}개)`)
@@ -446,6 +454,7 @@ export default function GeneralPartsTab({ partsList, refreshParts, showAddForm, 
       items: deliveryItems.map(item => {
         const partObj = (partsList || []).find(p => String(p.id) === String(item.partId))
         return {
+          partId: partObj ? partObj.id : null,
           code: partObj ? partObj.code : '-',
           name: partObj ? partObj.name : item.searchKeyword,
           isSerial: partObj ? partObj.is_serial_managed : false,
@@ -458,6 +467,8 @@ export default function GeneralPartsTab({ partsList, refreshParts, showAddForm, 
     const userNoteInput = deliveryNoteText ? deliveryNoteText.trim() : (serialListForNote.join(', ') || '엔지니어실 내근 출고')
     const finalNote = `${userNoteInput} [DELIVERY_DETAILS:${deliveryPayloadJson}]`
 
+    const singlePartId = deliveryItems.length === 1 ? deliveryItems[0].partId : null
+
     const { error: historyErr } = await supabase.from('delivery_history').insert([{
       date: deliveryDate,
       company_name: deliveryCompanyName.trim() || '엔지니어실 (내근용)',
@@ -465,7 +476,8 @@ export default function GeneralPartsTab({ partsList, refreshParts, showAddForm, 
       summary: finalSummary,
       author: deliveryAuthor || currentLoggedInName,
       note: finalNote,
-      type: 'OUTBOUND'
+      type: 'OUTBOUND',
+      part_id: singlePartId
     }])
 
     if (historyErr) {

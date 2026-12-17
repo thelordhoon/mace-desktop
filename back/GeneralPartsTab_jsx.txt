@@ -264,6 +264,59 @@ export default function GeneralPartsTab({ partsList, refreshParts, showAddForm, 
     }
   }
 
+  const deductLotsFifo = async (partId, amountToDeduct) => {
+    let remaining = Math.max(0, Number(amountToDeduct) || 0)
+    if (remaining <= 0) return
+
+    const { data: lots, error } = await supabase
+      .from('part_stock_lots')
+      .select('id, current_qty, import_date, created_at')
+      .eq('part_id', partId)
+      .order('import_date', { ascending: true })
+      .order('created_at', { ascending: true })
+
+    if (error) throw error
+
+    for (const lot of (lots || [])) {
+      if (remaining <= 0) break
+      const lotCurrent = Math.max(0, Number(lot.current_qty || 0))
+      if (lotCurrent <= 0) continue
+
+      const deduct = Math.min(lotCurrent, remaining)
+      const nextQty = lotCurrent - deduct
+      remaining -= deduct
+
+      const { error: updErr } = await supabase
+        .from('part_stock_lots')
+        .update({ current_qty: nextQty })
+        .eq('id', lot.id)
+
+      if (updErr) throw updErr
+    }
+  }
+
+  const syncStockFromLots = async (partId) => {
+    const { data: lots, error } = await supabase
+      .from('part_stock_lots')
+      .select('current_qty')
+      .eq('part_id', partId)
+
+    if (error) throw error
+
+    const totalQty = (lots || []).reduce(
+      (sum, row) => sum + Math.max(0, Number(row.current_qty || 0)),
+      0
+    )
+
+    const { error: partErr } = await supabase
+      .from('parts')
+      .update({ stock: totalQty })
+      .eq('id', partId)
+
+    if (partErr) throw partErr
+    return totalQty
+  }
+
   const handleQuantityStockChange = async (e) => {
     e.preventDefault()
     if (!quantityStockPart) return
@@ -274,11 +327,10 @@ export default function GeneralPartsTab({ partsList, refreshParts, showAddForm, 
     let newStock = currentStock
 
     if (qtyChangeType === 'IN') {
-      newStock += amount
       const lotPoNumber = qtyPoNumber.trim() || `LOT-${Date.now().toString().slice(-6)}`
       const lotImportDate = qtyImportDate || new Date().toISOString().split('T')[0]
 
-      await supabase.from('part_stock_lots').insert([{
+      const { error: lotInsErr } = await supabase.from('part_stock_lots').insert([{
         part_id: quantityStockPart.id,
         po_number: lotPoNumber,
         import_date: lotImportDate,
@@ -286,6 +338,7 @@ export default function GeneralPartsTab({ partsList, refreshParts, showAddForm, 
         initial_qty: amount,
         current_qty: amount
       }])
+      if (lotInsErr) return alert('로트 입고 등록 실패: ' + lotInsErr.message)
 
       await supabase.from('delivery_history').insert([{
         date: lotImportDate,
@@ -297,9 +350,22 @@ export default function GeneralPartsTab({ partsList, refreshParts, showAddForm, 
         type: 'INBOUND',
         part_id: quantityStockPart.id
       }])
+
+      try {
+        newStock = await syncStockFromLots(quantityStockPart.id)
+      } catch (syncErr) {
+        return alert('재고 동기화 실패: ' + (syncErr?.message || syncErr))
+      }
     } else {
       if (currentStock < amount) return alert('현재 재고보다 출고 수량이 많습니다!')
       newStock = Math.max(0, currentStock - amount)
+
+      try {
+        await deductLotsFifo(quantityStockPart.id, amount)
+        newStock = await syncStockFromLots(quantityStockPart.id)
+      } catch (lotErr) {
+        return alert('로트 출고 차감 실패: ' + (lotErr?.message || lotErr))
+      }
 
       await supabase.from('delivery_history').insert([{
         date: new Date().toISOString().split('T')[0],
@@ -360,7 +426,8 @@ export default function GeneralPartsTab({ partsList, refreshParts, showAddForm, 
       } else {
         const amt = Number(item.quantity) || 1
         if (newStock < amt) return alert(`[${partObj.name}] 부품의 재고가 부족합니다!`)
-        newStock = Math.max(0, newStock - amt)
+        await deductLotsFifo(partObj.id, amt)
+        newStock = await syncStockFromLots(partObj.id)
         summaryPartsList.push(`${partObj.name} (${amt}개)`)
       }
 
