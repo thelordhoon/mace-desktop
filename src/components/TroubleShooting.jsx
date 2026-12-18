@@ -18,6 +18,22 @@ const SYMPTOM_CATEGORIES = [
 ];
 
 const PHOTO_BUCKET = "ts-photos";
+const PAGE_SIZE = 7;
+
+const PHOTO_STAGE_META = {
+  before: {
+    label: "조치 전",
+    bg: "#fef2f2",
+    color: "#b91c1c",
+    border: "#fecaca",
+  },
+  after: {
+    label: "조치 후",
+    bg: "#ecfdf5",
+    color: "#047857",
+    border: "#a7f3d0",
+  },
+};
 
 function getSeverityStyle(severity) {
   if (severity === "lock") {
@@ -41,6 +57,19 @@ function getSeverityStyle(severity) {
   };
 }
 
+function normalizePhotoStage(stage) {
+  return stage === "after" ? "after" : "before";
+}
+
+function buildPageNumbers(currentPage, totalPages) {
+  if (totalPages <= 5) {
+    return Array.from({ length: totalPages }, (_, i) => i + 1);
+  }
+  const start = Math.max(1, Math.min(currentPage - 2, totalPages - 4));
+  const end = Math.min(totalPages, start + 4);
+  return Array.from({ length: end - start + 1 }, (_, i) => start + i);
+}
+
 export default function TroubleShooting({ isMobileView = false }) {
   const [entries, setEntries] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -56,9 +85,13 @@ export default function TroubleShooting({ isMobileView = false }) {
   const [category, setCategory] = useState("전체");
   const [onlyNeedsReview, setOnlyNeedsReview] = useState(false);
   const [query, setQuery] = useState("");
+  const [currentPage, setCurrentPage] = useState(1);
   const [selectedId, setSelectedId] = useState("");
   const [checkedMap, setCheckedMap] = useState({});
   const [modalPhoto, setModalPhoto] = useState(null);
+
+  // 사진 전/후 필터
+  const [photoStageFilter, setPhotoStageFilter] = useState("all"); // "all" | "before" | "after"
 
   // 편집 모드 상태
   const [isEditing, setIsEditing] = useState(false);
@@ -75,6 +108,7 @@ export default function TroubleShooting({ isMobileView = false }) {
   const [newActionText, setNewActionText] = useState("");
 
   // 사진 추가 폼
+  const [photoStage, setPhotoStage] = useState("before"); // "before" | "after"
   const [photoTitle, setPhotoTitle] = useState("");
   const [photoCaption, setPhotoCaption] = useState("");
   const [photoUrlInput, setPhotoUrlInput] = useState("");
@@ -161,7 +195,10 @@ export default function TroubleShooting({ isMobileView = false }) {
       const photoMap = new Map();
       (photoRows || []).forEach((p) => {
         const list = photoMap.get(p.entry_id) || [];
-        list.push(p);
+        list.push({
+          ...p,
+          photo_stage: normalizePhotoStage(p.photo_stage),
+        });
         photoMap.set(p.entry_id, list);
       });
 
@@ -248,6 +285,25 @@ export default function TroubleShooting({ isMobileView = false }) {
     });
   }, [modeEntries, category, onlyNeedsReview, query]);
 
+  const totalPages = Math.max(1, Math.ceil(filteredItems.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+
+  useEffect(() => {
+    if (currentPage !== safePage) {
+      setCurrentPage(safePage);
+    }
+  }, [currentPage, safePage]);
+
+  const pagedItems = useMemo(() => {
+    const startIdx = (safePage - 1) * PAGE_SIZE;
+    return filteredItems.slice(startIdx, startIdx + PAGE_SIZE);
+  }, [filteredItems, safePage]);
+
+  const pageNumbers = useMemo(
+    () => buildPageNumbers(safePage, totalPages),
+    [safePage, totalPages]
+  );
+
   const selectedItem = useMemo(() => {
     if (!filteredItems.length) return null;
     return (
@@ -279,15 +335,35 @@ export default function TroubleShooting({ isMobileView = false }) {
     );
     setNewCauseText("");
     setNewActionText("");
+    setPhotoStageFilter("all");
+    setPhotoStage("before");
     setPhotoTitle("");
     setPhotoCaption("");
     setPhotoUrlInput("");
     setPhotoFile(null);
   }, [selectedItem]);
 
+  const photoCounts = useMemo(() => {
+    const list = selectedItem?.photos || [];
+    return {
+      total: list.length,
+      before: list.filter((p) => normalizePhotoStage(p.photo_stage) === "before").length,
+      after: list.filter((p) => normalizePhotoStage(p.photo_stage) === "after").length,
+    };
+  }, [selectedItem]);
+
+  const visiblePhotos = useMemo(() => {
+    const list = selectedItem?.photos || [];
+    if (photoStageFilter === "all") return list;
+    return list.filter(
+      (p) => normalizePhotoStage(p.photo_stage) === photoStageFilter
+    );
+  }, [selectedItem, photoStageFilter]);
+
   const handleModeChange = (nextMode) => {
     setMode(nextMode);
     setCategory("전체");
+    setCurrentPage(1);
     setIsEditing(false);
     const targetType = nextMode === "code" ? "error_code" : "symptom";
     const firstOfMode = entries.find((e) => e.entry_type === targetType);
@@ -317,17 +393,14 @@ export default function TroubleShooting({ isMobileView = false }) {
     const normalized = String(codeText || "").trim();
     if (!normalized) return;
 
-    const exact = entries.find(
-      (e) =>
-        e.entry_type === "error_code" &&
-        String(e.code_display || "").trim() === normalized
+    const codeEntries = entries.filter((e) => e.entry_type === "error_code");
+    const exact = codeEntries.find(
+      (e) => String(e.code_display || "").trim() === normalized
     );
     const partial =
       exact ||
-      entries.find(
-        (e) =>
-          e.entry_type === "error_code" &&
-          String(e.code_display || "").includes(normalized)
+      codeEntries.find((e) =>
+        String(e.code_display || "").includes(normalized)
       );
 
     setMode("code");
@@ -335,7 +408,14 @@ export default function TroubleShooting({ isMobileView = false }) {
     setOnlyNeedsReview(false);
     setQuery("");
     setIsEditing(false);
-    if (partial) setSelectedId(partial.id);
+
+    if (partial) {
+      setSelectedId(partial.id);
+      const idx = codeEntries.findIndex((e) => e.id === partial.id);
+      setCurrentPage(idx >= 0 ? Math.floor(idx / PAGE_SIZE) + 1 : 1);
+    } else {
+      setCurrentPage(1);
+    }
   };
 
   const handleAddCauseToDraft = () => {
@@ -472,6 +552,7 @@ export default function TroubleShooting({ isMobileView = false }) {
       return;
     }
 
+    const stage = normalizePhotoStage(photoStage);
     setUploadingPhoto(true);
     setErrorMsg("");
 
@@ -481,7 +562,7 @@ export default function TroubleShooting({ isMobileView = false }) {
 
       if (photoFile) {
         const ext = photoFile.name.split(".").pop() || "jpg";
-        const fileName = `${selectedItem.id}/${Date.now()}-${Math.random()
+        const fileName = `${selectedItem.id}/${stage}-${Date.now()}-${Math.random()
           .toString(36)
           .slice(2, 8)}.${ext}`;
 
@@ -507,26 +588,33 @@ export default function TroubleShooting({ isMobileView = false }) {
       }
 
       const nextOrder = (selectedItem.photos?.length || 0) + 1;
-      const { error: insertPhotoErr } = await supabase
-        .from("ts_photos")
-        .insert({
-          entry_id: selectedItem.id,
-          sort_order: nextOrder,
-          title,
-          caption: photoCaption.trim() || null,
-          image_url: finalUrl,
-          storage_path: storagePath,
-        });
+      const { error: insertPhotoErr } = await supabase.from("ts_photos").insert({
+        entry_id: selectedItem.id,
+        sort_order: nextOrder,
+        photo_stage: stage,
+        title,
+        caption: photoCaption.trim() || null,
+        image_url: finalUrl,
+        storage_path: storagePath,
+      });
 
-      if (insertPhotoErr) throw insertPhotoErr;
+      if (insertPhotoErr) {
+        if (storagePath) {
+          await supabase.storage.from(PHOTO_BUCKET).remove([storagePath]);
+        }
+        throw insertPhotoErr;
+      }
 
+      setPhotoStage("before");
       setPhotoTitle("");
       setPhotoCaption("");
       setPhotoUrlInput("");
       setPhotoFile(null);
 
       await fetchAll(selectedItem.id);
-      showToast("현장 참고 사진이 등록되었습니다.");
+      showToast(
+        `현장 참고 사진(${PHOTO_STAGE_META[stage].label})이 등록되었습니다.`
+      );
     } catch (err) {
       setErrorMsg(err?.message || "사진 추가 중 오류가 발생했습니다.");
     } finally {
@@ -540,7 +628,10 @@ export default function TroubleShooting({ isMobileView = false }) {
 
     try {
       if (photo.storage_path) {
-        await supabase.storage.from(PHOTO_BUCKET).remove([photo.storage_path]);
+        const { error: rmErr } = await supabase.storage
+          .from(PHOTO_BUCKET)
+          .remove([photo.storage_path]);
+        if (rmErr) throw rmErr;
       }
 
       const { error: delErr } = await supabase
@@ -653,7 +744,7 @@ export default function TroubleShooting({ isMobileView = false }) {
       gap: isCompact ? "12px" : "16px",
       padding: isCompact ? "10px" : "16px",
       flex: 1,
-      minHeight: isCompact ? "auto" : "680px",
+      alignItems: "start",
       boxSizing: "border-box",
       width: "100%",
     },
@@ -694,14 +785,14 @@ export default function TroubleShooting({ isMobileView = false }) {
     listItem: (selected) => ({
       width: "100%",
       textAlign: "left",
-      padding: "11px 12px",
+      padding: "10px 12px",
       borderRadius: "10px",
       border: selected ? "1.5px solid #1d5fa7" : "1px solid #d6dfe9",
       backgroundColor: selected ? "#e8f1fb" : "#ffffff",
       cursor: "pointer",
       display: "flex",
       flexDirection: "column",
-      gap: "5px",
+      gap: "4px",
       boxSizing: "border-box",
     }),
     subCard: {
@@ -845,23 +936,29 @@ export default function TroubleShooting({ isMobileView = false }) {
         </div>
       )}
 
-      {/* 좌우(데스크톱) / 세로(모바일 440px) 메인 영역 */}
+      {/* 메인 영역 */}
       <div style={styles.mainGrid}>
-        {/* 검색 + 계통 필터 + 목록 */}
+        {/* 좌측: 검색 + 계통 필터 + 7건 페이지네이션 목록 */}
         <section style={styles.panel}>
           <div style={{ padding: isCompact ? "10px" : "14px", borderBottom: "1px solid #d6dfe9" }}>
             <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
               <input
                 type="search"
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setCurrentPage(1);
+                }}
                 placeholder="현상·코드(1307, 5000)·키워드(노즐, 점도) 검색"
                 style={styles.searchInput}
               />
               {query && (
                 <button
                   type="button"
-                  onClick={() => setQuery("")}
+                  onClick={() => {
+                    setQuery("");
+                    setCurrentPage(1);
+                  }}
                   aria-label="검색어 지우기"
                   style={{
                     position: "absolute",
@@ -886,7 +983,10 @@ export default function TroubleShooting({ isMobileView = false }) {
                 <button
                   key={cat}
                   type="button"
-                  onClick={() => setCategory(cat)}
+                  onClick={() => {
+                    setCategory(cat);
+                    setCurrentPage(1);
+                  }}
                   style={styles.catChip(category === cat)}
                 >
                   {cat}
@@ -895,7 +995,10 @@ export default function TroubleShooting({ isMobileView = false }) {
 
               <button
                 type="button"
-                onClick={() => setOnlyNeedsReview((v) => !v)}
+                onClick={() => {
+                  setOnlyNeedsReview((v) => !v);
+                  setCurrentPage(1);
+                }}
                 style={{
                   padding: "5px 10px",
                   borderRadius: "999px",
@@ -925,15 +1028,14 @@ export default function TroubleShooting({ isMobileView = false }) {
               color: "#55657a",
             }}
           >
-            <span>표시 {filteredItems.length}건</span>
+            <span>
+              표시 {filteredItems.length}건 ({safePage}/{totalPages}p · {PAGE_SIZE}건씩)
+            </span>
             <span>항목 선택 시 상세 표시</span>
           </div>
 
           <div
             style={{
-              maxHeight: isCompact ? "240px" : "none",
-              flex: isCompact ? "none" : 1,
-              overflowY: "auto",
               padding: "8px",
               display: "flex",
               flexDirection: "column",
@@ -944,14 +1046,14 @@ export default function TroubleShooting({ isMobileView = false }) {
               <div style={{ textAlign: "center", padding: "32px 12px", color: "#55657a", fontSize: "13px" }}>
                 DB에서 데이터를 불러오는 중입니다...
               </div>
-            ) : filteredItems.length === 0 ? (
+            ) : pagedItems.length === 0 ? (
               <div style={{ textAlign: "center", padding: "32px 12px", color: "#55657a", fontSize: "12px" }}>
                 검색 조건에 맞는 항목이 없습니다.
                 <br />
                 검색어나 필터를 초기화해 보세요.
               </div>
             ) : (
-              filteredItems.map((item) => {
+              pagedItems.map((item) => {
                 const isSelected = selectedItem?.id === item.id;
                 const badgeText =
                   mode === "code" ? `CODE ${item.code_display}` : item.category;
@@ -1044,14 +1146,82 @@ export default function TroubleShooting({ isMobileView = false }) {
               })
             )}
           </div>
+
+          {/* 페이지네이션 컨트롤 */}
+          {!loading && filteredItems.length > 0 && (
+            <div
+              style={{
+                padding: "10px 12px",
+                borderTop: "1px solid #d6dfe9",
+                backgroundColor: "#f8fafc",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "6px",
+                flexWrap: "wrap",
+              }}
+            >
+              <button
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                style={{
+                  ...styles.outlineBtn,
+                  opacity: safePage <= 1 ? 0.45 : 1,
+                  cursor: safePage <= 1 ? "not-allowed" : "pointer",
+                }}
+              >
+                이전
+              </button>
+
+              <div style={{ display: "flex", alignItems: "center", gap: "4px", flexWrap: "wrap" }}>
+                {pageNumbers.map((num) => {
+                  const active = num === safePage;
+                  return (
+                    <button
+                      key={num}
+                      type="button"
+                      onClick={() => setCurrentPage(num)}
+                      style={{
+                        minWidth: "30px",
+                        height: "30px",
+                        padding: "0 7px",
+                        borderRadius: "7px",
+                        fontSize: "12px",
+                        fontWeight: 700,
+                        cursor: "pointer",
+                        border: active ? "1px solid #1d5fa7" : "1px solid #cbd5e1",
+                        backgroundColor: active ? "#1d5fa7" : "#ffffff",
+                        color: active ? "#ffffff" : "#182230",
+                      }}
+                    >
+                      {num}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                disabled={safePage >= totalPages}
+                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                style={{
+                  ...styles.outlineBtn,
+                  opacity: safePage >= totalPages ? 0.45 : 1,
+                  cursor: safePage >= totalPages ? "not-allowed" : "pointer",
+                }}
+              >
+                다음
+              </button>
+            </div>
+          )}
         </section>
 
-        {/* 상세 조치 체크리스트 + 편집 폼 + 현장 참고 사진 */}
+        {/* 우측: 상세 조치 체크리스트 + 편집 폼 + 현장 참고 사진 */}
         <section
           style={{
             ...styles.panel,
             padding: isCompact ? "12px" : "20px",
-            overflowY: isCompact ? "visible" : "auto",
           }}
         >
           {loading ? (
@@ -1064,7 +1234,7 @@ export default function TroubleShooting({ isMobileView = false }) {
             </div>
           ) : (
             <div style={{ minWidth: 0 }}>
-              {/* 상세 헤더 (페이지·출처 표기 제거) */}
+              {/* 상세 헤더 */}
               <div
                 style={{
                   paddingBottom: "14px",
@@ -1197,7 +1367,7 @@ export default function TroubleShooting({ isMobileView = false }) {
                 </div>
               </div>
 
-              {/* 상세 콘텐츠 영역: 440px 모바일은 1열 세로, 데스크톱은 2단 */}
+              {/* 상세 콘텐츠 영역 */}
               <div
                 style={{
                   display: "grid",
@@ -1479,7 +1649,7 @@ export default function TroubleShooting({ isMobileView = false }) {
                     )}
                   </div>
 
-                  {/* 현장 메모 & 보완 필요 여부 (출처 표기 제거) */}
+                  {/* 현장 메모 & 보완 필요 여부 */}
                   <div style={styles.subCard}>
                     <h3 style={{ margin: "0 0 8px 0", fontSize: "14px", fontWeight: 700 }}>
                       현장 메모 · 주의사항
@@ -1577,7 +1747,7 @@ export default function TroubleShooting({ isMobileView = false }) {
                     )}
                 </div>
 
-                {/* 현장 참고 사진 + 추가/삭제 */}
+                {/* 현장 참고 사진 + 전/후 필터 + 추가/삭제 */}
                 <div
                   style={{
                     ...styles.subCard,
@@ -1586,14 +1756,44 @@ export default function TroubleShooting({ isMobileView = false }) {
                     gap: "12px",
                   }}
                 >
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
                     <h3 style={{ margin: 0, fontSize: "14px", fontWeight: 700 }}>
-                      현장 참고 사진 ({selectedItem.photos?.length || 0}장)
+                      현장 참고 사진 ({photoCounts.total}장)
                     </h3>
                     <span style={{ fontSize: "11px", color: "#55657a" }}>터치 시 확대</span>
                   </div>
 
-                  {(selectedItem.photos || []).length === 0 ? (
+                  {/* 조치 전 / 후 필터 탭 */}
+                  <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                    {[
+                      { key: "all", label: `전체 ${photoCounts.total}` },
+                      { key: "before", label: `조치 전 ${photoCounts.before}` },
+                      { key: "after", label: `조치 후 ${photoCounts.after}` },
+                    ].map((tab) => {
+                      const active = photoStageFilter === tab.key;
+                      return (
+                        <button
+                          key={tab.key}
+                          type="button"
+                          onClick={() => setPhotoStageFilter(tab.key)}
+                          style={{
+                            padding: "4px 10px",
+                            borderRadius: "999px",
+                            fontSize: "11px",
+                            fontWeight: 700,
+                            cursor: "pointer",
+                            border: active ? "1px solid #1d5fa7" : "1px solid #d6dfe9",
+                            backgroundColor: active ? "#1d5fa7" : "#ffffff",
+                            color: active ? "#ffffff" : "#55657a",
+                          }}
+                        >
+                          {tab.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {visiblePhotos.length === 0 ? (
                     <div
                       style={{
                         backgroundColor: "#ffffff",
@@ -1605,7 +1805,9 @@ export default function TroubleShooting({ isMobileView = false }) {
                         color: "#55657a",
                       }}
                     >
-                      등록된 현장 참고 사진이 없습니다.
+                      {photoStageFilter === "all"
+                        ? "등록된 현장 참고 사진이 없습니다."
+                        : `${PHOTO_STAGE_META[photoStageFilter].label} 사진이 없습니다.`}
                     </div>
                   ) : (
                     <div
@@ -1617,89 +1819,113 @@ export default function TroubleShooting({ isMobileView = false }) {
                         gap: "10px",
                       }}
                     >
-                      {selectedItem.photos.map((photo) => (
-                        <div
-                          key={photo.id}
-                          style={{
-                            backgroundColor: "#ffffff",
-                            border: "1.5px solid #d6dfe9",
-                            borderRadius: "10px",
-                            overflow: "hidden",
-                            display: "flex",
-                            flexDirection: "column",
-                            justifyContent: "space-between",
-                            minWidth: 0,
-                          }}
-                        >
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setModalPhoto({
-                                ...photo,
-                                itemTitle: selectedItem.title,
-                              })
-                            }
+                      {visiblePhotos.map((photo) => {
+                        const stage = normalizePhotoStage(photo.photo_stage);
+                        const stageMeta = PHOTO_STAGE_META[stage];
+
+                        return (
+                          <div
+                            key={photo.id}
                             style={{
-                              background: "none",
-                              border: "none",
-                              padding: 0,
-                              textAlign: "left",
-                              cursor: "pointer",
+                              backgroundColor: "#ffffff",
+                              border: "1.5px solid #d6dfe9",
+                              borderRadius: "10px",
+                              overflow: "hidden",
+                              display: "flex",
+                              flexDirection: "column",
+                              justifyContent: "space-between",
+                              minWidth: 0,
                             }}
                           >
-                            <div
-                              style={{
-                                height: isCompact ? "150px" : "120px",
-                                backgroundColor: "#eef3f9",
-                                borderBottom: "1px solid #d6dfe9",
-                                display: "flex",
-                                alignItems: "center",
-                                justifyContent: "center",
-                                overflow: "hidden",
-                              }}
-                            >
-                              {photo.image_url ? (
-                                <img
-                                  src={photo.image_url}
-                                  alt={photo.title}
-                                  style={{ width: "100%", height: "100%", objectFit: "cover" }}
-                                />
-                              ) : (
-                                <span style={{ fontSize: "12px", color: "#55657a" }}>
-                                  이미지 없음
-                                </span>
-                              )}
-                            </div>
-                            <div style={{ padding: "9px 10px" }}>
-                              <div style={{ fontSize: "13px", fontWeight: 700, color: "#182230", wordBreak: "break-word" }}>
-                                {photo.title}
-                              </div>
-                              {photo.caption && (
-                                <div style={{ fontSize: "11px", color: "#55657a", marginTop: "3px", wordBreak: "break-word" }}>
-                                  {photo.caption}
-                                </div>
-                              )}
-                            </div>
-                          </button>
-
-                          <div style={{ padding: "0 10px 8px 10px", textAlign: "right" }}>
                             <button
                               type="button"
-                              onClick={() => handleDeletePhoto(photo)}
+                              onClick={() =>
+                                setModalPhoto({
+                                  ...photo,
+                                  photo_stage: stage,
+                                  itemTitle: selectedItem.title,
+                                })
+                              }
                               style={{
                                 background: "none",
                                 border: "none",
-                                color: "#b91c1c",
-                                fontSize: "12px",
-                                fontWeight: 600,
+                                padding: 0,
+                                textAlign: "left",
                                 cursor: "pointer",
                               }}
                             >
-                              삭제
+                              <div
+                                style={{
+                                  position: "relative",
+                                  height: isCompact ? "150px" : "120px",
+                                  backgroundColor: "#eef3f9",
+                                  borderBottom: "1px solid #d6dfe9",
+                                  display: "flex",
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  overflow: "hidden",
+                                }}
+                              >
+                                <span
+                                  style={{
+                                    position: "absolute",
+                                    top: "7px",
+                                    left: "7px",
+                                    fontSize: "10px",
+                                    fontWeight: 800,
+                                    padding: "2px 7px",
+                                    borderRadius: "999px",
+                                    backgroundColor: stageMeta.bg,
+                                    color: stageMeta.color,
+                                    border: `1px solid ${stageMeta.border}`,
+                                    zIndex: 1,
+                                  }}
+                                >
+                                  {stageMeta.label}
+                                </span>
+                                {photo.image_url ? (
+                                  <img
+                                    src={photo.image_url}
+                                    alt={photo.title}
+                                    style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                                  />
+                                ) : (
+                                  <span style={{ fontSize: "12px", color: "#55657a" }}>
+                                    이미지 없음
+                                  </span>
+                                )}
+                              </div>
+                              <div style={{ padding: "9px 10px" }}>
+                                <div style={{ fontSize: "13px", fontWeight: 700, color: "#182230", wordBreak: "break-word" }}>
+                                  {photo.title}
+                                </div>
+                                {photo.caption && (
+                                  <div style={{ fontSize: "11px", color: "#55657a", marginTop: "3px", wordBreak: "break-word" }}>
+                                    {photo.caption}
+                                  </div>
+                                )}
+                              </div>
                             </button>
+
+                            <div style={{ padding: "0 10px 8px 10px", textAlign: "right" }}>
+                              <button
+                                type="button"
+                                onClick={() => handleDeletePhoto(photo)}
+                                style={{
+                                  background: "none",
+                                  border: "none",
+                                  color: "#b91c1c",
+                                  fontSize: "12px",
+                                  fontWeight: 600,
+                                  cursor: "pointer",
+                                }}
+                              >
+                                삭제
+                              </button>
+                            </div>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
 
@@ -1720,6 +1946,36 @@ export default function TroubleShooting({ isMobileView = false }) {
                   >
                     <div style={{ fontSize: "13px", fontWeight: 700 }}>
                       현장 참고 사진 추가
+                    </div>
+
+                    {/* 조치 전 / 조치 후 선택 */}
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px" }}>
+                      {[
+                        { value: "before", label: "조치 전 (Before)" },
+                        { value: "after", label: "조치 후 (After)" },
+                      ].map((opt) => {
+                        const active = photoStage === opt.value;
+                        const meta = PHOTO_STAGE_META[opt.value];
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => setPhotoStage(opt.value)}
+                            style={{
+                              height: "34px",
+                              borderRadius: "8px",
+                              fontSize: "12px",
+                              fontWeight: 700,
+                              cursor: "pointer",
+                              border: active ? `1.5px solid ${meta.color}` : "1px solid #d6dfe9",
+                              backgroundColor: active ? meta.bg : "#f8fafc",
+                              color: active ? meta.color : "#55657a",
+                            }}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
                     </div>
 
                     <input
@@ -1844,9 +2100,24 @@ export default function TroubleShooting({ isMobileView = false }) {
                 gap: "8px",
               }}
             >
-              <h3 style={{ margin: 0, fontSize: "14px", fontWeight: 700, wordBreak: "break-word" }}>
-                {modalPhoto.title} ({modalPhoto.itemTitle})
-              </h3>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0, flexWrap: "wrap" }}>
+                <span
+                  style={{
+                    fontSize: "11px",
+                    fontWeight: 800,
+                    padding: "2px 8px",
+                    borderRadius: "999px",
+                    backgroundColor: PHOTO_STAGE_META[normalizePhotoStage(modalPhoto.photo_stage)].bg,
+                    color: PHOTO_STAGE_META[normalizePhotoStage(modalPhoto.photo_stage)].color,
+                    border: `1px solid ${PHOTO_STAGE_META[normalizePhotoStage(modalPhoto.photo_stage)].border}`,
+                  }}
+                >
+                  {PHOTO_STAGE_META[normalizePhotoStage(modalPhoto.photo_stage)].label}
+                </span>
+                <h3 style={{ margin: 0, fontSize: "14px", fontWeight: 700, wordBreak: "break-word" }}>
+                  {modalPhoto.title} ({modalPhoto.itemTitle})
+                </h3>
+              </div>
               <button
                 type="button"
                 onClick={() => setModalPhoto(null)}
