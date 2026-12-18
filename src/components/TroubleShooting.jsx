@@ -17,6 +17,14 @@ const SYMPTOM_CATEGORIES = [
   "인쇄품질",
 ];
 
+const SYMPTOM_CATEGORY_OPTIONS = SYMPTOM_CATEGORIES.filter((c) => c !== "전체");
+
+const SEVERITY_OPTIONS = [
+  { value: "lock", label: "정지·잠금 점검" },
+  { value: "warn", label: "헤드·위치·점도 점검" },
+  { value: "info", label: "일반 확인" },
+];
+
 const PHOTO_BUCKET = "ts-photos";
 const PAGE_SIZE = 7;
 
@@ -57,6 +65,16 @@ function getSeverityStyle(severity) {
   };
 }
 
+function getDefaultSeverityLabel(severity, entries = []) {
+  const matchedEntry = entries.find(
+    (e) => e.entry_type === "symptom" && e.severity === severity && e.severity_label
+  );
+  if (matchedEntry) return matchedEntry.severity_label;
+  return (
+    SEVERITY_OPTIONS.find((opt) => opt.value === severity)?.label || "헤드·위치·점도 점검"
+  );
+}
+
 function normalizePhotoStage(stage) {
   return stage === "after" ? "after" : "before";
 }
@@ -89,6 +107,18 @@ export default function TroubleShooting({ isMobileView = false }) {
   const [selectedId, setSelectedId] = useState("");
   const [checkedMap, setCheckedMap] = useState({});
   const [modalPhoto, setModalPhoto] = useState(null);
+
+  // 현상 항목 추가 모달 상태
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [creatingEntry, setCreatingEntry] = useState(false);
+  const [newTitle, setNewTitle] = useState("");
+  const [newCategory, setNewCategory] = useState(SYMPTOM_CATEGORY_OPTIONS[0]);
+  const [newSeverity, setNewSeverity] = useState("warn");
+  const [newSeverityLabel, setNewSeverityLabel] = useState("헤드·위치·점도 점검");
+  const [newManualRaw, setNewManualRaw] = useState("");
+  const [newFieldNote, setNewFieldNote] = useState("");
+  const [newNeedsReview, setNewNeedsReview] = useState(false);
+  const [allowDuplicateTitle, setAllowDuplicateTitle] = useState(false);
 
   // 사진 전/후 필터
   const [photoStageFilter, setPhotoStageFilter] = useState("all"); // "all" | "before" | "after"
@@ -243,7 +273,10 @@ export default function TroubleShooting({ isMobileView = false }) {
 
   useEffect(() => {
     const handleKeyDown = (e) => {
-      if (e.key === "Escape") setModalPhoto(null);
+      if (e.key === "Escape") {
+        setModalPhoto(null);
+        setShowAddModal(false);
+      }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
@@ -342,6 +375,99 @@ export default function TroubleShooting({ isMobileView = false }) {
     setPhotoUrlInput("");
     setPhotoFile(null);
   }, [selectedItem]);
+
+  const duplicateSymptom = useMemo(() => {
+    const normalized = newTitle.trim().toLowerCase();
+    if (!normalized) return null;
+    return (
+      entries.find(
+        (e) =>
+          e.entry_type === "symptom" &&
+          String(e.title || "").trim().toLowerCase() === normalized
+      ) || null
+    );
+  }, [entries, newTitle]);
+
+  const openAddSymptomModal = () => {
+    const defaultCat =
+      category !== "전체" && SYMPTOM_CATEGORY_OPTIONS.includes(category)
+        ? category
+        : SYMPTOM_CATEGORY_OPTIONS[0];
+    setNewTitle("");
+    setNewCategory(defaultCat);
+    setNewSeverity("warn");
+    setNewSeverityLabel(getDefaultSeverityLabel("warn", entries));
+    setNewManualRaw("");
+    setNewFieldNote("");
+    setNewNeedsReview(false);
+    setAllowDuplicateTitle(false);
+    setErrorMsg("");
+    setShowAddModal(true);
+  };
+
+  const handleCreateSymptom = async (e) => {
+    e.preventDefault();
+    const trimmedTitle = newTitle.trim();
+    if (!trimmedTitle) {
+      setErrorMsg("현상 제목을 입력해 주세요.");
+      return;
+    }
+    if (duplicateSymptom && !allowDuplicateTitle) {
+      setErrorMsg(
+        `이미 동일한 현상 제목("${duplicateSymptom.title}")이 있습니다. 중복 등록하려면 아래 확인 체크박스를 켜 주세요.`
+      );
+      return;
+    }
+
+    setCreatingEntry(true);
+    setErrorMsg("");
+
+    try {
+      const cleanCategory = SYMPTOM_CATEGORY_OPTIONS.includes(newCategory)
+        ? newCategory
+        : SYMPTOM_CATEGORY_OPTIONS[0];
+      const cleanSeverity = SEVERITY_OPTIONS.some((o) => o.value === newSeverity)
+        ? newSeverity
+        : "warn";
+      const cleanSeverityLabel =
+        newSeverityLabel.trim() || getDefaultSeverityLabel(cleanSeverity, entries);
+
+      const { data: inserted, error: insErr } = await supabase
+        .from("ts_entries")
+        .insert({
+          entry_type: "symptom",
+          category: cleanCategory,
+          title: trimmedTitle,
+          severity: cleanSeverity,
+          severity_label: cleanSeverityLabel,
+          manual_raw: newManualRaw.trim() || null,
+          field_note: newFieldNote.trim() || null,
+          needs_review: !!newNeedsReview,
+          is_active: true,
+          updated_at: new Date().toISOString(),
+        })
+        .select("*")
+        .single();
+
+      if (insErr) throw insErr;
+
+      setShowAddModal(false);
+      setMode("symptom");
+      setCategory("전체");
+      setOnlyNeedsReview(false);
+      setQuery("");
+      setCurrentPage(1);
+      setIsEditing(false);
+
+      await fetchAll(inserted.id);
+      setSelectedId(inserted.id);
+      showToast(`현상 항목 "${trimmedTitle}"이 등록되었습니다.`);
+    } catch (err) {
+      setErrorMsg(err?.message || "현상 항목 추가 중 오류가 발생했습니다.");
+    } finally {
+      setCreatingEntry(false);
+    }
+  };
 
   const photoCounts = useMemo(() => {
     const list = selectedItem?.photos || [];
@@ -863,6 +989,15 @@ export default function TroubleShooting({ isMobileView = false }) {
               : `에러 코드 ${modeEntries.length}건`}
           </span>
           <div style={{ display: "flex", gap: "6px" }}>
+            {mode === "symptom" && (
+              <button
+                type="button"
+                onClick={openAddSymptomModal}
+                style={styles.primaryBtn}
+              >
+                + 현상 추가
+              </button>
+            )}
             <button
               type="button"
               onClick={() => fetchAll(selectedItem?.id || "")}
@@ -2056,6 +2191,293 @@ export default function TroubleShooting({ isMobileView = false }) {
           )}
         </section>
       </div>
+
+      {/* 현상 항목 추가 모달 */}
+      {showAddModal && (
+        <div
+          onClick={() => !creatingEntry && setShowAddModal(false)}
+          style={{
+            position: "fixed",
+            inset: 0,
+            backgroundColor: "rgba(15, 23, 42, 0.68)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: isCompact ? "10px" : "20px",
+            zIndex: 9998,
+            boxSizing: "border-box",
+          }}
+          role="dialog"
+          aria-modal="true"
+        >
+          <form
+            onSubmit={handleCreateSymptom}
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              backgroundColor: "#ffffff",
+              borderRadius: "14px",
+              width: "100%",
+              maxWidth: "520px",
+              border: "1px solid #d6dfe9",
+              boxShadow: "0 20px 40px rgba(0, 0, 0, 0.22)",
+              overflow: "hidden",
+              display: "flex",
+              flexDirection: "column",
+              boxSizing: "border-box",
+            }}
+          >
+            <div
+              style={{
+                padding: "13px 16px",
+                borderBottom: "1px solid #d6dfe9",
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+              }}
+            >
+              <div>
+                <h3 style={{ margin: 0, fontSize: "15px", fontWeight: 800 }}>
+                  새 현상 항목 추가
+                </h3>
+                <p style={{ margin: "2px 0 0 0", fontSize: "11px", color: "#55657a" }}>
+                  기존 현상별 점검 규칙(계통·심각도·요약)에 맞춰 DB에 저장합니다.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAddModal(false)}
+                disabled={creatingEntry}
+                style={styles.outlineBtn}
+              >
+                닫기
+              </button>
+            </div>
+
+            <div style={{ padding: "16px", display: "flex", flexDirection: "column", gap: "11px" }}>
+              <div>
+                <label style={{ display: "block", fontSize: "12px", fontWeight: 700, marginBottom: "5px" }}>
+                  현상 제목 *
+                </label>
+                <input
+                  type="text"
+                  value={newTitle}
+                  onChange={(e) => {
+                    setNewTitle(e.target.value);
+                    setAllowDuplicateTitle(false);
+                  }}
+                  placeholder="예: 구터 내부 잉크 잔류 및 역류"
+                  style={{
+                    width: "100%",
+                    height: "38px",
+                    padding: "0 10px",
+                    borderRadius: "8px",
+                    border: "1px solid #b6c4d4",
+                    fontSize: "13px",
+                    boxSizing: "border-box",
+                  }}
+                />
+                {duplicateSymptom && (
+                  <div
+                    style={{
+                      marginTop: "6px",
+                      padding: "8px 10px",
+                      borderRadius: "8px",
+                      backgroundColor: "#fffbeb",
+                      border: "1px solid #fde68a",
+                      fontSize: "11px",
+                      color: "#92400e",
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: "5px",
+                    }}
+                  >
+                    <span>
+                      유사/동일 항목 존재: <strong>{duplicateSymptom.title}</strong> ({duplicateSymptom.category})
+                    </span>
+                    <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", cursor: "pointer" }}>
+                      <input
+                        type="checkbox"
+                        checked={allowDuplicateTitle}
+                        onChange={(e) => setAllowDuplicateTitle(e.target.checked)}
+                      />
+                      별도 사례로 중복 등록 확인
+                    </label>
+                  </div>
+                )}
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: isCompact ? "1fr" : "1fr 1fr", gap: "10px" }}>
+                <div>
+                  <label style={{ display: "block", fontSize: "12px", fontWeight: 700, marginBottom: "5px" }}>
+                    계통 (category) *
+                  </label>
+                  <select
+                    value={newCategory}
+                    onChange={(e) => setNewCategory(e.target.value)}
+                    style={{
+                      width: "100%",
+                      height: "38px",
+                      padding: "0 8px",
+                      borderRadius: "8px",
+                      border: "1px solid #b6c4d4",
+                      fontSize: "13px",
+                      backgroundColor: "#ffffff",
+                      boxSizing: "border-box",
+                    }}
+                  >
+                    {SYMPTOM_CATEGORY_OPTIONS.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label style={{ display: "block", fontSize: "12px", fontWeight: 700, marginBottom: "5px" }}>
+                    심각도 (severity) *
+                  </label>
+                  <select
+                    value={newSeverity}
+                    onChange={(e) => {
+                      const nextSev = e.target.value;
+                      setNewSeverity(nextSev);
+                      setNewSeverityLabel(getDefaultSeverityLabel(nextSev, entries));
+                    }}
+                    style={{
+                      width: "100%",
+                      height: "38px",
+                      padding: "0 8px",
+                      borderRadius: "8px",
+                      border: "1px solid #b6c4d4",
+                      fontSize: "13px",
+                      backgroundColor: "#ffffff",
+                      boxSizing: "border-box",
+                    }}
+                  >
+                    {SEVERITY_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label} ({opt.value})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label style={{ display: "block", fontSize: "12px", fontWeight: 700, marginBottom: "5px" }}>
+                  배지 표기 문구 (severity_label)
+                </label>
+                <input
+                  type="text"
+                  value={newSeverityLabel}
+                  onChange={(e) => setNewSeverityLabel(e.target.value)}
+                  placeholder="예: 헤드·위치·점도 점검"
+                  style={{
+                    width: "100%",
+                    height: "38px",
+                    padding: "0 10px",
+                    borderRadius: "8px",
+                    border: "1px solid #b6c4d4",
+                    fontSize: "13px",
+                    boxSizing: "border-box",
+                  }}
+                />
+              </div>
+
+              <div>
+                <label style={{ display: "block", fontSize: "12px", fontWeight: 700, marginBottom: "5px" }}>
+                  한 줄 요약 (manual_raw)
+                </label>
+                <input
+                  type="text"
+                  value={newManualRaw}
+                  onChange={(e) => setNewManualRaw(e.target.value)}
+                  placeholder="예: 회수관 잉크 축적 | 세척·점도·분사위치 확인 필요"
+                  style={{
+                    width: "100%",
+                    height: "38px",
+                    padding: "0 10px",
+                    borderRadius: "8px",
+                    border: "1px solid #b6c4d4",
+                    fontSize: "13px",
+                    boxSizing: "border-box",
+                  }}
+                />
+              </div>
+
+              <div>
+                <label style={{ display: "block", fontSize: "12px", fontWeight: 700, marginBottom: "5px" }}>
+                  초기 현장 메모 (선택)
+                </label>
+                <textarea
+                  rows={2}
+                  value={newFieldNote}
+                  onChange={(e) => setNewFieldNote(e.target.value)}
+                  placeholder="원인·조치·사진은 등록 후 상세 화면에서 이어서 입력할 수 있습니다."
+                  style={{
+                    width: "100%",
+                    padding: "8px 10px",
+                    borderRadius: "8px",
+                    border: "1px solid #b6c4d4",
+                    fontSize: "13px",
+                    boxSizing: "border-box",
+                  }}
+                />
+              </div>
+
+              <label
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  gap: "7px",
+                  fontSize: "12px",
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={newNeedsReview}
+                  onChange={(e) => setNewNeedsReview(e.target.checked)}
+                />
+                등록 직후 보완 필요 항목으로 표시
+              </label>
+            </div>
+
+            <div
+              style={{
+                padding: "12px 16px",
+                borderTop: "1px solid #d6dfe9",
+                backgroundColor: "#f8fafc",
+                display: "flex",
+                justifyContent: "flex-end",
+                gap: "8px",
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setShowAddModal(false)}
+                disabled={creatingEntry}
+                style={styles.outlineBtn}
+              >
+                취소
+              </button>
+              <button
+                type="submit"
+                disabled={creatingEntry}
+                style={{
+                  ...styles.primaryBtn,
+                  backgroundColor: "#059669",
+                  opacity: creatingEntry ? 0.65 : 1,
+                }}
+              >
+                {creatingEntry ? "등록 중..." : "현상 등록"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* 사진 확대 모달 */}
       {modalPhoto && (
