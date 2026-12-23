@@ -1376,8 +1376,10 @@ export default function Workbook({ user }) {
   }, [profileExtra.department, profileExtra.position])
 
   const leaveDays = useMemo(() => {
+    if (leaveTypeId === 5) return 0.5
+    if (leaveTypeId === 6) return 0.25
     return calcInclusiveDays(leaveStartDate, leaveEndDate)
-  }, [leaveStartDate, leaveEndDate])
+  }, [leaveTypeId, leaveStartDate, leaveEndDate])
 
   // -------------------------------------------------------------------------
   // 3. 지출결의서 상태 (영수증 첨부 뒷장 기본 미포함)
