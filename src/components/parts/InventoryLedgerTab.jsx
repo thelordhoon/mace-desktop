@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react'
+import React, { useState, useEffect, useMemo, useCallback } from 'react'
 import { supabase } from '../../supabaseClient'
 
 const STORAGE_CLOSED_RECORDS_KEY = 'mace_inventory_closed_records_v1'
@@ -70,7 +70,7 @@ const formatClosedAtLabel = (rawValue) => {
   if (!rawValue) return ''
   const parsed = new Date(rawValue)
   if (!Number.isNaN(parsed.getTime())) {
-    return parsed.toLocaleString('ko-KR')
+    return parsed.toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })
   }
   return String(rawValue)
 }
@@ -82,9 +82,9 @@ export default function InventoryLedgerTab({ partsList, refreshParts }) {
     printerUnitsData: [],
     printerMovementsData: [],
   })
-  const [ledgerData, setLedgerData] = useState([])
   const [loading, setLoading] = useState(false)
   const [savingClosing, setSavingClosing] = useState(false)
+  const [closingSyncWarning, setClosingSyncWarning] = useState('')
   const [searchTerm, setSearchTerm] = useState('')
   const [selectedCategory, setSelectedCategory] = useState('ALL')
   const [hideZeroStock, setHideZeroStock] = useState(false)
@@ -156,6 +156,7 @@ export default function InventoryLedgerTab({ partsList, refreshParts }) {
         itemCount: Number(row.item_count) || 0,
         unbalancedCount: Number(row.unbalanced_count) || 0,
         totalAssetValue: Number(row.total_asset_value) || 0,
+        storageMode: 'DB',
       }
     })
 
@@ -170,6 +171,7 @@ export default function InventoryLedgerTab({ partsList, refreshParts }) {
 
     setClosedRecordsByYear(nextClosedMap)
     setCarryOverByYear(nextCarryMap)
+    setClosingSyncWarning('')
     return { nextClosedMap, nextCarryMap }
   }
 
@@ -206,6 +208,13 @@ export default function InventoryLedgerTab({ partsList, refreshParts }) {
         const escapedName = String(partName).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
         const namedMatch = summary.match(new RegExp(`${escapedName}[^\\n(]*\\((\\d+)개\\)`))
         if (namedMatch) return parseInt(namedMatch[1], 10)
+      }
+      if (partCode) {
+        const escapedCode = String(partCode).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+        const codeMatch = summary.match(
+          new RegExp(`\\[${escapedCode}\\][^\\n(]*\\((\\d+)개\\)`, 'i')
+        )
+        if (codeMatch) return parseInt(codeMatch[1], 10)
       }
       const genericMatch = summary.match(/\((\d+)개\)/)
       if (genericMatch) return parseInt(genericMatch[1], 10)
@@ -451,141 +460,149 @@ export default function InventoryLedgerTab({ partsList, refreshParts }) {
     return false
   }
 
-  const computeLedgerRows = (sourceData, yearFilter = '2026', yearCarryMap = {}) => {
-    const {
-      historyData = [],
-      lotsData = [],
-      printerUnitsData = [],
-      printerMovementsData = [],
-    } = sourceData || {}
+  const computeLedgerRows = useCallback(
+    (sourceData, yearFilter = '2026', yearCarryMap = {}) => {
+      const {
+        historyData = [],
+        lotsData = [],
+        printerUnitsData = [],
+        printerMovementsData = [],
+      } = sourceData || {}
 
-    const hasPrinterUnits = Array.isArray(printerUnitsData) && printerUnitsData.length > 0
-    const filteredPartsList = (partsList || []).filter((part) => {
-      if (!hasPrinterUnits) return true
-      const cat = String(part.category || '').trim()
-      return cat !== 'Leibinger 프린터' && cat !== '프린터'
-    })
+      const hasPrinterUnits = Array.isArray(printerUnitsData) && printerUnitsData.length > 0
+      const filteredPartsList = (partsList || []).filter((part) => {
+        if (!hasPrinterUnits) return true
+        const cat = String(part.category || '').trim()
+        return cat !== 'Leibinger 프린터' && cat !== '프린터'
+      })
 
-    const shouldFilterByYear = Number(yearFilter) > 2026
-    const savedYearCarryOver = yearCarryMap?.[yearFilter] || {}
+      const shouldFilterByYear = Number(yearFilter) > 2026
+      const savedYearCarryOver = yearCarryMap?.[yearFilter] || {}
 
-    const computedParts = filteredPartsList.map((part) => {
-      const partKey = String(part.id)
-      const partLots = (lotsData || []).filter((l) => String(l.part_id) === partKey)
-      const currentStock = Number(part.stock) || 0
-      const baseCarryOverStock = Number(part.carry_over_stock) || 0
-      const carryOverStock =
-        shouldFilterByYear && savedYearCarryOver[partKey] !== undefined
-          ? Number(savedYearCarryOver[partKey]) || 0
-          : baseCarryOverStock
-      const lotsSumQty = partLots.reduce((sum, l) => sum + (Number(l.current_qty) || 0), 0)
+      const computedParts = filteredPartsList.map((part) => {
+        const partKey = String(part.id)
+        const partLots = (lotsData || []).filter((l) => String(l.part_id) === partKey)
+        const currentStock = Number(part.stock) || 0
+        const baseCarryOverStock = Number(part.carry_over_stock) || 0
+        const carryOverStock =
+          shouldFilterByYear && savedYearCarryOver[partKey] !== undefined
+            ? Number(savedYearCarryOver[partKey]) || 0
+            : baseCarryOverStock
+        const lotsSumQty = partLots.reduce((sum, l) => sum + (Number(l.current_qty) || 0), 0)
 
-      let totalAssetValue = 0
-      let remainingStockToCalc = currentStock
-      const validLots = partLots.filter((l) => (Number(l.current_qty) || 0) > 0)
+        let totalAssetValue = 0
+        let remainingStockToCalc = currentStock
+        const validLots = partLots.filter((l) => (Number(l.current_qty) || 0) > 0)
 
-      if (validLots.length > 0 && remainingStockToCalc > 0) {
-        validLots.forEach((l) => {
-          if (remainingStockToCalc <= 0) return
-          const qty = Math.min(remainingStockToCalc, Number(l.current_qty) || 0)
-          const lotUnitPrice = Number(l.unit_price) || Number(part.unit_price) || 0
-          totalAssetValue += qty * lotUnitPrice
-          remainingStockToCalc -= qty
-        })
-      }
-
-      if (remainingStockToCalc > 0) {
-        if (part.is_serial_managed) {
-          const serialsArr = tryParseSerials(part.serials)
-          let snCalculated = 0
-          serialsArr.forEach((s) => {
-            if (snCalculated < remainingStockToCalc) {
-              totalAssetValue += Number(s.unit_price || part.unit_price || 0)
-              snCalculated += 1
-            }
+        if (validLots.length > 0 && remainingStockToCalc > 0) {
+          validLots.forEach((l) => {
+            if (remainingStockToCalc <= 0) return
+            const qty = Math.min(remainingStockToCalc, Number(l.current_qty) || 0)
+            const lotUnitPrice = Number(l.unit_price) || Number(part.unit_price) || 0
+            totalAssetValue += qty * lotUnitPrice
+            remainingStockToCalc -= qty
           })
-          if (snCalculated < remainingStockToCalc) {
-            totalAssetValue +=
-              (remainingStockToCalc - snCalculated) * (Number(part.unit_price) || 0)
-          }
-        } else {
-          totalAssetValue += remainingStockToCalc * (Number(part.unit_price) || 0)
         }
-      }
 
-      const partCodeNorm = part.code ? String(part.code).trim().toLowerCase() : ''
-      const partNameNorm = part.name ? String(part.name).trim().toLowerCase() : ''
+        if (remainingStockToCalc > 0) {
+          if (part.is_serial_managed) {
+            const serialsArr = tryParseSerials(part.serials)
+            let snCalculated = 0
+            serialsArr.forEach((s) => {
+              if (snCalculated < remainingStockToCalc) {
+                totalAssetValue += Number(s.unit_price || part.unit_price || 0)
+                snCalculated += 1
+              }
+            })
+            if (snCalculated < remainingStockToCalc) {
+              totalAssetValue +=
+                (remainingStockToCalc - snCalculated) * (Number(part.unit_price) || 0)
+            }
+          } else {
+            totalAssetValue += remainingStockToCalc * (Number(part.unit_price) || 0)
+          }
+        }
 
-      const matchedAllHistories = (historyData || []).filter((h) =>
-        isHistoryMatchedToPart(h, part, partCodeNorm, partNameNorm)
-      )
+        const partCodeNorm = part.code ? String(part.code).trim().toLowerCase() : ''
+        const partNameNorm = part.name ? String(part.name).trim().toLowerCase() : ''
 
-      const partHistories = shouldFilterByYear
-        ? matchedAllHistories.filter((h) => {
-            const hYear = extractYearFromDateValue(h.date || h.created_at)
-            return hYear === String(yearFilter)
-          })
-        : matchedAllHistories
+        const matchedAllHistories = (historyData || []).filter((h) =>
+          isHistoryMatchedToPart(h, part, partCodeNorm, partNameNorm)
+        )
 
-      const scopedLots = shouldFilterByYear
-        ? partLots.filter((lot) => {
-            const lotYear = extractYearFromDateValue(lot.import_date || lot.created_at)
-            return lotYear === String(yearFilter)
-          })
-        : partLots
+        const partHistories = shouldFilterByYear
+          ? matchedAllHistories.filter((h) => {
+              const hYear = extractYearFromDateValue(h.date || h.created_at)
+              return hYear === String(yearFilter)
+            })
+          : matchedAllHistories
 
-      let inboundQty = 0
-      let outboundQty = 0
+        const scopedLots = shouldFilterByYear
+          ? partLots.filter((lot) => {
+              const lotYear = extractYearFromDateValue(lot.import_date || lot.created_at)
+              return lotYear === String(yearFilter)
+            })
+          : partLots
 
-      const lotInboundSum = scopedLots.reduce(
-        (sum, lot) => sum + (Number(lot.initial_qty) || 0),
-        0
-      )
+        let inboundQty = 0
+        let outboundQty = 0
 
-      const inboundHistorySum = partHistories.reduce((sum, h) => {
-        const isInbound = h.type === 'INBOUND' || h.company_name?.includes('입고')
-        if (!isInbound) return sum
-        const qty = extractQtyFromSummary(h.summary, part.name, h.note, part.code)
-        return sum + (qty > 0 ? qty : 1)
-      }, 0)
+        const lotInboundSum = scopedLots.reduce(
+          (sum, lot) => sum + (Number(lot.initial_qty) || 0),
+          0
+        )
 
-      inboundQty = scopedLots.length > 0 ? lotInboundSum : inboundHistorySum
-
-      partHistories.forEach((h) => {
-        if (h.type === 'OUTBOUND' || h.company_name?.includes('출고')) {
+        const inboundHistorySum = partHistories.reduce((sum, h) => {
+          const isInbound = h.type === 'INBOUND' || h.company_name?.includes('입고')
+          if (!isInbound) return sum
           const qty = extractQtyFromSummary(h.summary, part.name, h.note, part.code)
-          outboundQty += qty > 0 ? qty : 1
+          return sum + (qty > 0 ? qty : 1)
+        }, 0)
+
+        inboundQty = scopedLots.length > 0 ? lotInboundSum : inboundHistorySum
+
+        partHistories.forEach((h) => {
+          if (h.type === 'OUTBOUND' || h.company_name?.includes('출고')) {
+            const qty = extractQtyFromSummary(h.summary, part.name, h.note, part.code)
+            outboundQty += qty > 0 ? qty : 1
+          }
+        })
+
+        return {
+          id: part.id,
+          isPrinterGroup: false,
+          code: part.code || '-',
+          name: part.name,
+          category: part.category || '일반부품',
+          carryOver: carryOverStock,
+          inbound: inboundQty,
+          outbound: outboundQty,
+          current: currentStock,
+          lotsSumQty,
+          assetValue: totalAssetValue,
+          histories: partHistories,
+          lots: scopedLots,
         }
       })
 
-      return {
-        id: part.id,
-        isPrinterGroup: false,
-        code: part.code || '-',
-        name: part.name,
-        category: part.category || '일반부품',
-        carryOver: carryOverStock,
-        inbound: inboundQty,
-        outbound: outboundQty,
-        current: currentStock,
-        lotsSumQty,
-        assetValue: totalAssetValue,
-        histories: partHistories,
-        lots: scopedLots,
-      }
-    })
+      const computedPrinters = buildPrinterLedgerRows(
+        printerUnitsData || [],
+        printerMovementsData || [],
+        yearFilter,
+        yearCarryMap
+      )
 
-    const computedPrinters = buildPrinterLedgerRows(
-      printerUnitsData || [],
-      printerMovementsData || [],
-      yearFilter,
-      yearCarryMap
-    )
+      return [...computedPrinters, ...computedParts]
+    },
+    [partsList]
+  )
 
-    return [...computedPrinters, ...computedParts]
-  }
+  const ledgerData = useMemo(
+    () => computeLedgerRows(rawLedgerSource, activeYear, carryOverByYear),
+    [computeLedgerRows, rawLedgerSource, activeYear, carryOverByYear]
+  )
 
-  const fetchLedgerSummary = async () => {
+  const fetchLedgerSummary = useCallback(async () => {
     setLoading(true)
     try {
       const [
@@ -614,29 +631,27 @@ export default function InventoryLedgerTab({ partsList, refreshParts }) {
       if (printerUnitsErr) throw printerUnitsErr
       if (printerMovementsErr) throw printerMovementsErr
 
-      let effectiveCarryMap = carryOverByYear
       try {
-        const dbResult = await fetchClosingAndCarryOverFromDb()
-        effectiveCarryMap = dbResult.nextCarryMap
+        await fetchClosingAndCarryOverFromDb()
       } catch (dbErr) {
         console.warn('마감/이월 DB 조회 폴백(localStorage 사용):', dbErr)
+        setClosingSyncWarning(
+          `DB 마감/이월 테이블(${TABLE_CLOSINGS}, ${TABLE_CARRY_OVERS}) 조회에 실패해 브라우저 임시 기록을 표시 중입니다.`
+        )
       }
 
-      const nextSource = {
+      setRawLedgerSource({
         historyData: historyData || [],
         lotsData: lotsData || [],
         printerUnitsData: printerUnitsData || [],
         printerMovementsData: printerMovementsData || [],
-      }
-
-      setRawLedgerSource(nextSource)
-      setLedgerData(computeLedgerRows(nextSource, activeYear, effectiveCarryMap))
+      })
     } catch (err) {
       console.error('수불부 데이터 집계 오류:', err)
     } finally {
       setLoading(false)
     }
-  }
+  }, [])
 
   const handleRefreshAll = async () => {
     if (typeof refreshParts === 'function') {
@@ -647,11 +662,7 @@ export default function InventoryLedgerTab({ partsList, refreshParts }) {
 
   useEffect(() => {
     fetchLedgerSummary()
-  }, [partsList])
-
-  useEffect(() => {
-    setLedgerData(computeLedgerRows(rawLedgerSource, activeYear, carryOverByYear))
-  }, [activeYear, carryOverByYear, rawLedgerSource, partsList])
+  }, [fetchLedgerSummary, partsList])
 
   const handleOpenDetailHistory = (item, type) => {
     setSelectedItemHistory({ name: item.name, code: item.code, type })
@@ -920,9 +931,11 @@ export default function InventoryLedgerTab({ partsList, refreshParts }) {
           itemCount: closingCheckRows.length,
           unbalancedCount,
           totalAssetValue: totalSumAssetValue,
+          storageMode: 'DB',
         },
       }))
 
+      setClosingSyncWarning('')
       setClosingYear(targetNextYear)
       setActiveYear(targetNextYear)
       setShowYearEndModal(false)
@@ -937,10 +950,11 @@ export default function InventoryLedgerTab({ partsList, refreshParts }) {
         ...prev,
         [targetNextYear]: nextYearCarryMap,
       }))
+
       setClosedRecordsByYear((prev) => ({
         ...prev,
         [closingYear]: {
-          status: 'CLOSED',
+          status: 'CLOSED_LOCAL_ONLY',
           closingYear,
           targetYear: targetNextYear,
           closedAt: nowLabel,
@@ -948,14 +962,17 @@ export default function InventoryLedgerTab({ partsList, refreshParts }) {
           itemCount: closingCheckRows.length,
           unbalancedCount,
           totalAssetValue: totalSumAssetValue,
+          storageMode: 'LOCAL_ONLY',
         },
       }))
-      setClosingYear(targetNextYear)
-      setActiveYear(targetNextYear)
+
+      setClosingSyncWarning(
+        `${closingYear}년 마감 DB 저장 실패(브라우저 임시 저장만 반영됨): ${err?.message || '권한 또는 테이블 확인 필요'}`
+      )
       setShowYearEndModal(false)
       alert(
-        `Supabase 테이블 저장 중 오류가 발생해 현재 브라우저에만 임시 저장되었습니다.\n` +
-          `(${TABLE_CLOSINGS}, ${TABLE_CARRY_OVERS} 테이블 생성 및 권한을 확인해 주세요.)`
+        `Supabase DB 저장에 실패해 DB에는 확정되지 않았습니다.\n` +
+          `현재 브라우저에만 임시 기록(LOCAL_ONLY)으로 남겼으니 ${TABLE_CLOSINGS}, ${TABLE_CARRY_OVERS} 권한/테이블을 확인해 주세요.`
       )
     } finally {
       setSavingClosing(false)
@@ -975,6 +992,23 @@ export default function InventoryLedgerTab({ partsList, refreshParts }) {
 
   return (
     <div style={{ padding: '4px' }}>
+      {closingSyncWarning && (
+        <div
+          style={{
+            backgroundColor: '#FEF2F2',
+            border: '1px solid #FECACA',
+            color: '#991B1B',
+            padding: '10px 14px',
+            borderRadius: '10px',
+            fontSize: '12px',
+            fontWeight: '700',
+            marginBottom: '12px',
+          }}
+        >
+          ⚠️ {closingSyncWarning}
+        </div>
+      )}
+
       <div
         style={{
           display: 'flex',
@@ -1395,16 +1429,22 @@ export default function InventoryLedgerTab({ partsList, refreshParts }) {
                   {isYearClosed ? (
                     <span
                       style={{
-                        backgroundColor: '#ECFDF5',
-                        color: '#065F46',
-                        border: '1px solid #6EE7B7',
+                        backgroundColor:
+                          currentYearRecord.storageMode === 'LOCAL_ONLY' ? '#FEF3C7' : '#ECFDF5',
+                        color: currentYearRecord.storageMode === 'LOCAL_ONLY' ? '#92400E' : '#065F46',
+                        border:
+                          currentYearRecord.storageMode === 'LOCAL_ONLY'
+                            ? '1px solid #F59E0B'
+                            : '1px solid #6EE7B7',
                         padding: '3px 10px',
                         borderRadius: '999px',
                         fontSize: '12px',
                         fontWeight: '800',
                       }}
                     >
-                      ✓ {closingYear}년 마감 기록됨 ({currentYearRecord.closedAt})
+                      {currentYearRecord.storageMode === 'LOCAL_ONLY'
+                        ? `⚠ ${closingYear}년 임시저장만 됨 (${currentYearRecord.closedAt})`
+                        : `✓ ${closingYear}년 마감 기록됨 (${currentYearRecord.closedAt})`}
                     </span>
                   ) : (
                     <span

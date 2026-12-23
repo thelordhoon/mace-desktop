@@ -166,23 +166,27 @@ export default function ConsumablesTab({ partsList, refreshParts, showAddForm, s
   }
 
   const deductFromPartStockLots = async (partId, lotNumber, deductQty) => {
-    if (!lotNumber || deductQty <= 0) return
-    const { data: matchingLots, error } = await supabase
-      .from('part_stock_lots')
-      .select('*')
-      .eq('part_id', partId)
-      .eq('po_number', lotNumber)
-      .gt('current_qty', 0)
-      .order('import_date', { ascending: true })
+    const qtyNum = Number(deductQty || 0)
+    if (qtyNum <= 0) return
 
-    if (error) throw error
+    let remainingToDeduct = qtyNum
 
-    let remainingToDeduct = deductQty
-    if (matchingLots && matchingLots.length > 0) {
-      for (const dbLot of matchingLots) {
+    if (lotNumber) {
+      const { data: matchingLots, error } = await supabase
+        .from('part_stock_lots')
+        .select('*')
+        .eq('part_id', partId)
+        .eq('po_number', lotNumber)
+        .gt('current_qty', 0)
+        .order('import_date', { ascending: true })
+
+      if (error) throw error
+
+      for (const dbLot of matchingLots || []) {
         if (remainingToDeduct <= 0) break
-        const deductFromThis = Math.min(Number(dbLot.current_qty || 0), remainingToDeduct)
-        const nextQty = Math.max(0, Number(dbLot.current_qty || 0) - deductFromThis)
+        const currentQty = Number(dbLot.current_qty || 0)
+        const deductFromThis = Math.min(currentQty, remainingToDeduct)
+        const nextQty = Math.max(0, currentQty - deductFromThis)
         const { error: updErr } = await supabase
           .from('part_stock_lots')
           .update({ current_qty: nextQty })
@@ -190,6 +194,78 @@ export default function ConsumablesTab({ partsList, refreshParts, showAddForm, s
         if (updErr) throw updErr
         remainingToDeduct -= deductFromThis
       }
+    }
+
+    // 지정 로트에 매칭/잔량이 부족한 경우 FIFO 로트에서 잔여 차감 시도
+    if (remainingToDeduct > 0) {
+      const { data: fifoLots, error: fifoErr } = await supabase
+        .from('part_stock_lots')
+        .select('*')
+        .eq('part_id', partId)
+        .gt('current_qty', 0)
+        .order('import_date', { ascending: true })
+        .order('id', { ascending: true })
+
+      if (fifoErr) throw fifoErr
+
+      for (const dbLot of fifoLots || []) {
+        if (remainingToDeduct <= 0) break
+        const currentQty = Number(dbLot.current_qty || 0)
+        const deductFromThis = Math.min(currentQty, remainingToDeduct)
+        const nextQty = Math.max(0, currentQty - deductFromThis)
+        const { error: updErr } = await supabase
+          .from('part_stock_lots')
+          .update({ current_qty: nextQty })
+          .eq('id', dbLot.id)
+        if (updErr) throw updErr
+        remainingToDeduct -= deductFromThis
+      }
+    }
+
+    if (remainingToDeduct > 0) {
+      throw new Error(
+        `part_stock_lots 차감 불일치 (part_id=${partId}, lot=${lotNumber || '미지정'}, 미차감=${remainingToDeduct}개)`
+      )
+    }
+  }
+
+  const syncPartStockLotsToTargetStock = async (partId, targetStock) => {
+    const target = Math.max(0, Number(targetStock || 0))
+    const { data: dbLots, error } = await supabase
+      .from('part_stock_lots')
+      .select('*')
+      .eq('part_id', partId)
+      .order('import_date', { ascending: true })
+      .order('id', { ascending: true })
+
+    if (error) throw error
+    if (!dbLots || dbLots.length === 0) return
+
+    const currentSum = dbLots.reduce((sum, l) => sum + Number(l.current_qty || 0), 0)
+    const diff = target - currentSum
+    if (diff === 0) return
+
+    if (diff < 0) {
+      let needDeduct = Math.abs(diff)
+      for (const lot of dbLots) {
+        if (needDeduct <= 0) break
+        const cur = Number(lot.current_qty || 0)
+        const sub = Math.min(cur, needDeduct)
+        const { error: updErr } = await supabase
+          .from('part_stock_lots')
+          .update({ current_qty: Math.max(0, cur - sub) })
+          .eq('id', lot.id)
+        if (updErr) throw updErr
+        needDeduct -= sub
+      }
+    } else {
+      const targetLot = dbLots[dbLots.length - 1]
+      const nextQty = Number(targetLot.current_qty || 0) + diff
+      const { error: updErr } = await supabase
+        .from('part_stock_lots')
+        .update({ current_qty: nextQty })
+        .eq('id', targetLot.id)
+      if (updErr) throw updErr
     }
   }
 
@@ -205,7 +281,6 @@ export default function ConsumablesTab({ partsList, refreshParts, showAddForm, s
       return alert('출고할 소모품 명세를 1개 이상 추가해주세요!')
     }
 
-    // 1. 입력 검증 및 행별 로트/수량 매핑
     const preparedRows = []
     const plannedDeductByPart = new Map()
 
@@ -318,7 +393,6 @@ export default function ConsumablesTab({ partsList, refreshParts, showAddForm, s
           ? `장비 S/N: ${validEquipSns.join(', ')} / 소모품 출고증 발행`
           : '소모품 출고증 발행'
 
-      // 전체 출고증 상세 payload (DeliveryHistoryTab 출고증 보기 & 인쇄용)
       const allItemsPayload = preparedRows.map((r) => ({
         partId: r.partObj.id,
         code: r.partObj.code || '-',
@@ -336,7 +410,6 @@ export default function ConsumablesTab({ partsList, refreshParts, showAddForm, s
         items: allItemsPayload,
       })
 
-      // 2. 품목별 재고·로트 차감 및 delivery_history 기록
       for (const [, plan] of plannedDeductByPart.entries()) {
         const { partObj, baseLots, deductions } = plan
 
@@ -354,6 +427,10 @@ export default function ConsumablesTab({ partsList, refreshParts, showAddForm, s
 
         const newTotalStock = updatedLots.reduce((sum, l) => sum + Number(l.qty || 0), 0)
 
+        for (const d of deductions) {
+          await deductFromPartStockLots(partObj.id, d.detail.lot_number, d.qty)
+        }
+
         const { error: partErr } = await supabase
           .from('parts')
           .update({
@@ -367,10 +444,6 @@ export default function ConsumablesTab({ partsList, refreshParts, showAddForm, s
         }
 
         const deductedDetailsForPart = deductions.map((d) => d.detail)
-        for (const d of deductions) {
-          await deductFromPartStockLots(partObj.id, d.detail.lot_number, d.qty)
-        }
-
         const partTotalQty = deductions.reduce((sum, d) => sum + d.qty, 0)
         const codePrefix = partObj.code ? `[${partObj.code}] ` : ''
         const summaryText = `${codePrefix}${partObj.name} (${partTotalQty}개)`
@@ -411,7 +484,13 @@ export default function ConsumablesTab({ partsList, refreshParts, showAddForm, s
       }
     } catch (err) {
       console.error('다중 소모품 출고증 발행 오류:', err)
-      alert(err?.message || '출고증 발행 처리 중 오류가 발생했습니다.')
+      alert(
+        `${err?.message || '출고증 발행 처리 중 오류가 발생했습니다.'}\n` +
+          `로트/재고/이력 중 일부가 반영되었을 수 있으니 수불부 및 로트 잔량을 확인해 주세요.`
+      )
+      if (typeof refreshParts === 'function') {
+        await refreshParts()
+      }
     } finally {
       setIsSavingDelivery(false)
     }
@@ -472,7 +551,7 @@ export default function ConsumablesTab({ partsList, refreshParts, showAddForm, s
 
       setExpiryLotPriceInputs({})
       setSelectedExpiryPart({ ...selectedExpiryPart, lots: updatedLots, stock: calcStock })
-      if (typeof refreshParts === 'function') refreshParts()
+      if (typeof refreshParts === 'function') await refreshParts()
     } catch (err) {
       console.error('로트 삭제 중 오류:', err)
       alert('로트 삭제 처리 중 오류가 발생했습니다.')
@@ -537,26 +616,34 @@ export default function ConsumablesTab({ partsList, refreshParts, showAddForm, s
       }
     }
 
-    const { error } = await supabase
-      .from('parts')
-      .update({
-        name: editForm.name.trim(),
-        code: editForm.code.trim(),
-        category: editForm.category,
-        customer_price: Number(editForm.customer_price),
-        dealer_price: Number(editForm.dealer_price),
-        stock: newTargetStock,
-        lots: JSON.stringify(currentLots),
-        note: editForm.note,
-      })
-      .eq('id', editingPart.id)
+    try {
+      const { error } = await supabase
+        .from('parts')
+        .update({
+          name: editForm.name.trim(),
+          code: editForm.code.trim(),
+          category: editForm.category,
+          customer_price: Number(editForm.customer_price),
+          dealer_price: Number(editForm.dealer_price),
+          stock: newTargetStock,
+          lots: JSON.stringify(currentLots),
+          note: editForm.note,
+        })
+        .eq('id', editingPart.id)
 
-    if (!error) {
-      alert('품목 정보 및 재고 수량이 수정되었습니다.')
+      if (error) {
+        return alert('수정 실패: ' + error.message)
+      }
+
+      await syncPartStockLotsToTargetStock(editingPart.id, newTargetStock)
+
+      alert('품목 정보 및 재고 수량(로트 동기화 포함)이 수정되었습니다.')
       setEditingPart(null)
       refreshParts()
-    } else {
-      alert('수정 실패: ' + error.message)
+    } catch (err) {
+      console.error('품목 수정 로트 동기화 오류:', err)
+      alert('품목은 수정되었으나 로트 테이블 동기화에 실패했습니다: ' + (err?.message || ''))
+      refreshParts()
     }
   }
 
@@ -690,6 +777,10 @@ export default function ConsumablesTab({ partsList, refreshParts, showAddForm, s
 
       const calculatedTotalStock = updatedLots.reduce((sum, l) => sum + Number(l.qty || 0), 0)
 
+      for (const detail of deductedDetails) {
+        await deductFromPartStockLots(outboundPart.id, detail.lot_number, detail.qty)
+      }
+
       const { error: partError } = await supabase
         .from('parts')
         .update({
@@ -700,12 +791,6 @@ export default function ConsumablesTab({ partsList, refreshParts, showAddForm, s
         .eq('code', outboundPart.code)
 
       if (partError) return alert('출고 처리 오류: ' + partError.message)
-
-      for (const detail of deductedDetails) {
-        if (detail.lot_number) {
-          await deductFromPartStockLots(outboundPart.id, detail.lot_number, detail.qty)
-        }
-      }
 
       const outboundDateVal = outboundDate || getTodayLocalDate()
       const partCodeStr = outboundPart.code ? `[${outboundPart.code}] ` : ''
@@ -731,7 +816,7 @@ export default function ConsumablesTab({ partsList, refreshParts, showAddForm, s
       const detailsTag = `[DELIVERY_DETAILS:${deliveryPayloadJson}]`
       const finalNote = `${userNoteInput} ${restoreTag} ${detailsTag}`
 
-      await supabase.from('delivery_history').insert([
+      const { error: histErr } = await supabase.from('delivery_history').insert([
         {
           date: outboundDateVal,
           company_name: outboundCompany.trim(),
@@ -744,6 +829,12 @@ export default function ConsumablesTab({ partsList, refreshParts, showAddForm, s
         },
       ])
 
+      if (histErr) {
+        alert('재고/로트는 차감되었으나 출고 이력 저장에 실패했습니다: ' + histErr.message)
+        refreshParts()
+        return
+      }
+
       alert('출고가 완료되고 이력 및 결산 재고에 반영되었습니다.')
       setOutboundPart(null)
       setOutboundCompany('')
@@ -751,7 +842,11 @@ export default function ConsumablesTab({ partsList, refreshParts, showAddForm, s
       setOutboundLotInputs({})
       refreshParts()
     } catch (err) {
-      if (err.message !== 'Over-deduct') console.error(err)
+      if (err.message !== 'Over-deduct') {
+        console.error(err)
+        alert(err?.message || '출고 처리 중 오류가 발생했습니다.')
+        refreshParts()
+      }
     }
   }
 
