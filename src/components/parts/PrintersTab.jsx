@@ -162,6 +162,7 @@ export default function PrintersTab({ user, refreshParts, showAddForm, setShowAd
   // 선택 장비 정보 수정 모드 상태
   const [isEditingUnit, setIsEditingUnit] = useState(false)
   const [editForm, setEditForm] = useState({
+    serial_number: '',
     model_id: '',
     nozzle_size: '',
     condition: 'NEW',
@@ -326,6 +327,27 @@ export default function PrintersTab({ user, refreshParts, showAddForm, setShowAd
 
     if (insertErr) throw insertErr
     return inserted.id
+  }
+
+  const checkDuplicateSerial = async (serialNumber, excludeUnitId = null) => {
+    const { data, error } = await supabase
+      .from('printer_units')
+      .select('id, serial_number, status, condition')
+      .eq('serial_number', serialNumber)
+
+    if (error) throw error
+
+    const conflict = (data || []).find((row) => row.id !== excludeUnitId)
+    return conflict || null
+  }
+
+  const notifyDuplicateSerial = (serialNumber, conflict) => {
+    const statusLabel = STATUS_META[conflict?.status]?.label || conflict?.status || '알 수 없음'
+    const message = conflict
+      ? `중복 S/N 오류: '${serialNumber}' 시리얼 번호가 이미 등록되어 있습니다.\n(상태: ${statusLabel}, ID: ${conflict.id})`
+      : `중복 S/N 오류: '${serialNumber}' 시리얼 번호가 이미 존재합니다. (UNIQUE 제약 위반)`
+    setErrorMsg(message.replace(/\n/g, ' '))
+    window.alert(message)
   }
 
   const fetchMovements = async (unitId) => {
@@ -498,6 +520,7 @@ export default function PrintersTab({ user, refreshParts, showAddForm, setShowAd
     setIsEditingUnit(false)
     if (selectedUnit) {
       setEditForm({
+        serial_number: selectedUnit.serial_number || '',
         model_id: selectedUnit.model_id || selectedUnit.printer_models?.id || '',
         nozzle_size: selectedUnit.nozzle_size || '',
         condition: selectedUnit.condition || 'NEW',
@@ -763,6 +786,7 @@ export default function PrintersTab({ user, refreshParts, showAddForm, setShowAd
   const handleStartEditUnit = () => {
     if (!selectedUnit) return
     setEditForm({
+      serial_number: selectedUnit.serial_number || '',
       model_id: selectedUnit.model_id || selectedUnit.printer_models?.id || '',
       nozzle_size: selectedUnit.nozzle_size || '',
       condition: selectedUnit.condition || 'NEW',
@@ -788,6 +812,13 @@ export default function PrintersTab({ user, refreshParts, showAddForm, setShowAd
 
   const handleSaveUnitEdit = async () => {
     if (!selectedUnit) return
+    const nextSerial = onlyDigits(editForm.serial_number)
+    if (!nextSerial) {
+      const msg = '시리얼 번호(S/N)는 숫자만 1자 이상 입력해 주세요.'
+      setErrorMsg(msg)
+      window.alert(msg)
+      return
+    }
     if (!editForm.model_id) {
       setErrorMsg('모델을 선택해 주세요.')
       return
@@ -821,12 +852,22 @@ export default function PrintersTab({ user, refreshParts, showAddForm, setShowAd
     setSavingEdit(true)
     setErrorMsg('')
     try {
+      const currentSerial = onlyDigits(selectedUnit.serial_number)
+      if (nextSerial !== currentSerial) {
+        const conflict = await checkDuplicateSerial(nextSerial, selectedUnit.id)
+        if (conflict) {
+          notifyDuplicateSerial(nextSerial, conflict)
+          return
+        }
+      }
+
       const authorName = resolveAuthorName(user)
       const resolvedModelId = await resolveModelId(editForm.model_id)
 
       const { error } = await supabase
         .from('printer_units')
         .update({
+          serial_number: nextSerial,
           model_id: resolvedModelId,
           nozzle_size: editForm.nozzle_size.trim() || null,
           condition: nextReinboundType === 'RETURN_SALE' ? 'REFURB' : editForm.condition,
@@ -841,7 +882,14 @@ export default function PrintersTab({ user, refreshParts, showAddForm, setShowAd
         })
         .eq('id', selectedUnit.id)
 
-      if (error) throw error
+      if (error) {
+        if (error.code === '23505') {
+          const conflict = await checkDuplicateSerial(nextSerial, selectedUnit.id)
+          notifyDuplicateSerial(nextSerial, conflict)
+          return
+        }
+        throw error
+      }
 
       // 재입고 구분이 새로 선택된 경우 이력 1건 생성
       if (nextReinboundType !== 'NONE' && nextReinboundType !== prevReinboundType) {
@@ -876,7 +924,9 @@ export default function PrintersTab({ user, refreshParts, showAddForm, setShowAd
       await fetchMovements(selectedUnit.id)
       refreshParts?.()
     } catch (err) {
-      setErrorMsg(err.message || '장비 정보 수정 중 오류가 발생했습니다.')
+      const msg = err.message || '장비 정보 수정 중 오류가 발생했습니다.'
+      setErrorMsg(msg)
+      window.alert(`수정 오류: ${msg}`)
     } finally {
       setSavingEdit(false)
     }
@@ -894,6 +944,12 @@ export default function PrintersTab({ user, refreshParts, showAddForm, setShowAd
     setSaving(true)
     setErrorMsg('')
     try {
+      const conflict = await checkDuplicateSerial(cleanSerial)
+      if (conflict) {
+        notifyDuplicateSerial(cleanSerial, conflict)
+        return
+      }
+
       const authorName = resolveAuthorName(user)
       const resolvedModelId = await resolveModelId(newForm.model_id)
       const parsedCost =
@@ -919,7 +975,14 @@ export default function PrintersTab({ user, refreshParts, showAddForm, setShowAd
         .select()
         .single()
 
-      if (unitErr) throw unitErr
+      if (unitErr) {
+        if (unitErr.code === '23505') {
+          const dup = await checkDuplicateSerial(cleanSerial)
+          notifyDuplicateSerial(cleanSerial, dup)
+          return
+        }
+        throw unitErr
+      }
 
       const movedAtIso = newForm.inbound_date
         ? `${newForm.inbound_date}T09:00:00.000Z`
@@ -957,7 +1020,9 @@ export default function PrintersTab({ user, refreshParts, showAddForm, setShowAd
       await fetchMovements(createdUnit.id)
       refreshParts?.()
     } catch (err) {
-      setErrorMsg(err.message || '프린터 입고 등록 중 오류가 발생했습니다.')
+      const msg = err.message || '프린터 입고 등록 중 오류가 발생했습니다.'
+      setErrorMsg(msg)
+      window.alert(`입고 등록 오류: ${msg}`)
     } finally {
       setSaving(false)
     }
@@ -1190,6 +1255,9 @@ export default function PrintersTab({ user, refreshParts, showAddForm, setShowAd
               pattern="[0-9]*"
               placeholder="예: 341946"
               value={newForm.serial_number}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') e.preventDefault()
+              }}
               onChange={(e) =>
                 setNewForm((prev) => ({ ...prev, serial_number: onlyDigits(e.target.value) }))
               }
@@ -1870,6 +1938,24 @@ export default function PrintersTab({ user, refreshParts, showAddForm, setShowAd
                   </div>
                 ) : (
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                    <div style={{ gridColumn: '1 / -1' }}>
+                      <label style={labelStyle}>S/N (시리얼 번호 · 숫자만) *</label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        value={editForm.serial_number}
+                        onChange={(e) =>
+                          setEditForm((prev) => ({
+                            ...prev,
+                            serial_number: onlyDigits(e.target.value),
+                          }))
+                        }
+                        style={{ ...inputStyle, backgroundColor: '#FFFFFF' }}
+                        required
+                      />
+                    </div>
+
                     <div>
                       <label style={labelStyle}>모델</label>
                       <select

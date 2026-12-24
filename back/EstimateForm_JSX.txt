@@ -206,7 +206,11 @@ export default function EstimateForm({ user }) {
 
   const handleItemChange = (index, field, value) => {
     const newItems = [...items]
-    const current = { ...newItems[index], [field]: value }
+    let parsedValue = value
+    if (field === 'price') {
+      parsedValue = Number(String(value).replace(/[^0-9]/g, '')) || 0
+    }
+    const current = { ...newItems[index], [field]: parsedValue }
     if (field === 'price' || field === 'qty') {
       current.amount = (Number(current.price) || 0) * (Number(current.qty) || 0)
     }
@@ -601,8 +605,8 @@ export default function EstimateForm({ user }) {
                                 key={p.id}
                                 onClick={() => handleSelectPart(idx, p)}
                                 style={{ padding: '6px 10px', cursor: 'pointer', borderBottom: '1px solid #eee', fontSize: '12px' }}
-                                onMouseEnter={(e) => e.target.style.backgroundColor = '#f1f5f9'}
-                                onMouseLeave={(e) => e.target.style.backgroundColor = '#fff'}
+                                onMouseEnter={(e) => e.currentTarget.style.backgroundColor = '#f1f5f9'}
+                                onMouseLeave={(e) => e.currentTarget.style.backgroundColor = '#fff'}
                               >
                                 <strong>{p.name}</strong> ({p.code}) - {Number(displayPrice).toLocaleString()}원
                               </li>
@@ -614,8 +618,8 @@ export default function EstimateForm({ user }) {
 
                     <td style={{ border: '1px solid #ccc', padding: '6px' }}>
                       <input 
-                        type="number" 
-                        value={item.price} 
+                        type="text" 
+                        value={Number(item.price || 0).toLocaleString()} 
                         onChange={(e) => handleItemChange(idx, 'price', e.target.value)} 
                         style={{ width: '90%', textAlign: 'right', border: '1px solid #ddd', padding: '4px' }} 
                       />
